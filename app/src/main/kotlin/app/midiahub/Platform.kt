@@ -59,8 +59,6 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
-import androidx.annotation.OptIn
-import androidx.media3.common.util.UnstableApi
 import java.io.ByteArrayInputStream
 import java.io.File
 
@@ -68,7 +66,7 @@ import java.io.File
 fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
 
 /** Toca vídeo online (inclui HLS) ou arquivo baixado, enviando Referer e cookie do site, e retomando de onde parou. */
-@OptIn(UnstableApi::class)
+@OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun VideoPlayer(url: String, startMs: Long, onProgress: (Long, Long) -> Unit, modifier: Modifier = Modifier,
                 referer: String? = null, cookie: String = "", onError: (String) -> Unit = {}) {
@@ -289,7 +287,6 @@ fun WebPage(url: String, cookie: String, modifier: Modifier = Modifier, auto: Bo
  * Pesquisa como uma pessoa: abre o site num navegador invisível, digita na barra de pesquisa, aperta buscar
  * (Enter e botão), espera a página de resultados carregar e devolve o HTML dela.
  */
-@SuppressLint("StaticFieldLeak")
 object WebSearch {
     lateinit var appCtx: Context
     class Result(val html: String, val url: String)
@@ -453,6 +450,7 @@ object WebSearch {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true; settings.userAgentString = Net.UA
                     settings.setSupportMultipleWindows(false)
                     val cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(this, true)
+                    val old = st.backend.hasCookie(s.baseUrl)
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView, u: String) { cm.flush(); val c = cm.getCookie(u) ?: ""; if (c.isNotBlank()) { st.backend.setCookie(s.baseUrl, c); st.loginTick++ } }
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
