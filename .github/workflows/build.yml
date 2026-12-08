@@ -1,0 +1,40 @@
+name: build-apk
+on:
+  push: { branches: [main], tags: ['v*'] }
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      KEYSTORE_B64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.9' }
+      - name: Conferir se a tag bate com a versão do app
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          if [ "v$V" != "${{ github.ref_name }}" ]; then echo "A tag ${{ github.ref_name }} é diferente do versionName $V em app/build.gradle.kts"; exit 1; fi
+      - name: Preparar a chave de assinatura (Aniteca)
+        if: env.KEYSTORE_B64 != ''
+        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/aniteca.jks"
+      - name: Compilar o APK assinado
+        run: gradle :app:assembleRelease --no-daemon
+        env:
+          ANITECA_KEYSTORE: ${{ runner.temp }}/aniteca.jks
+          ANITECA_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          ANITECA_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          ANITECA_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - name: Dar o nome do APK
+        run: cp app/build/outputs/apk/release/*.apk "Aniteca-${{ github.ref_name }}.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: Aniteca-apk, path: 'Aniteca-*.apk' }
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: 'Aniteca-*.apk'
+          body_path: RELEASE_NOTES.md

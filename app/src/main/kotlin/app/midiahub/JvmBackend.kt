@@ -1,0 +1,264 @@
+package app.midiahub
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.*
+import java.io.File
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+
+/** Backend único para Android e PC: dados em JSON local (funciona offline), nuvem opcional. */
+class JvmBackend(private val dir: File, private val secrets: SecretStore) : Backend {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val file = File(dir, "library.json")
+    /** Ao abrir o app: aplica a opção "Ao abrir" (ocultar, mostrar ou manter) antes da primeira tela. */
+    private fun policy(l: Library): Library = when (l.settings.adultOnStart) {
+        "HIDE" -> l.copy(settings = l.settings.copy(showAdult = false))
+        "SHOW" -> l.copy(settings = l.settings.copy(showAdult = true))
+        else -> l
+    }
+    private val _lib = MutableStateFlow(policy(runCatching { json.decodeFromString<Library>(file.readText()) }.getOrDefault(Library()).migrated()))
+    override val lib: StateFlow<Library> = _lib
+    private val mutex = Mutex()
+    private val cloud = Cloud(secrets)
+
+    override suspend fun mutate(f: (Library) -> Library): Unit = mutex.withLock {
+        val n = f(_lib.value); _lib.value = n
+        withContext(Dispatchers.IO) {
+            val tmp = File(dir, "library.json.tmp"); tmp.writeText(json.encodeToString(n))
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+    override fun nowMs() = System.currentTimeMillis()
+
+    // ---- cookies de login por site (guardados no cofre, não no JSON) ----
+    private fun host(u: String) = runCatching { URI(u).host?.removePrefix("www.") }.getOrNull()
+    private fun cookieKey(baseUrl: String) = "cookie|" + (host(baseUrl) ?: baseUrl)
+    override fun setCookie(baseUrl: String, cookie: String) = secrets.put(cookieKey(baseUrl), cookie.ifBlank { null })
+    override fun hasCookie(baseUrl: String) = secrets.get(cookieKey(baseUrl)) != null
+    private fun credKey(baseUrl: String) = "cred|" + (host(baseUrl) ?: baseUrl)
+    override fun hasCreds(baseUrl: String) = secrets.get(credKey(baseUrl)) != null
+    /** Usuário e senha ficam no cofre do aparelho (criptografado no Android) só para entrar de novo quando a sessão expirar. */
+    override suspend fun login(s: Source, user: String, pass: String): String = io {
+        val r = Net.login(s.baseUrl, user, pass)
+        if (r.ok) { secrets.put(cookieKey(s.baseUrl), r.cookie); secrets.put(credKey(s.baseUrl), user + "\u0000" + pass) }
+        r.msg
+    }
+    override suspend fun relogin(s: Source): String {
+        val c = secrets.get(credKey(s.baseUrl)) ?: return "Não tem conta salva para esse site."
+        return login(s, c.substringBefore('\u0000'), c.substringAfter('\u0000'))
+    }
+    override fun logout(baseUrl: String) { secrets.put(cookieKey(baseUrl), null); secrets.put(credKey(baseUrl), null) }
+    override suspend fun recommended(s: Source) = io { Net.recommended(s.baseUrl, cookieFor(s.baseUrl)) }
+    private fun cookieFor(url: String): String {
+        val h = host(url) ?: return ""
+        val s = _lib.value.sources.firstOrNull { host(it.baseUrl)?.let { sh -> h == sh || h.endsWith(".$sh") } == true }
+        return secrets.get(cookieKey(s?.baseUrl ?: url)) ?: ""
+    }
+
+    private suspend fun <T> io(b: () -> T): T = withContext(Dispatchers.IO) { b() }
+    override suspend fun check(url: String) = io { Net.check(url, cookieFor(url)) }
+    override suspend fun discoverSearch(base: String) = io { Net.discoverSearch(base, cookieFor(base)) }
+    override suspend fun pageLooksAdult(url: String) = io { Net.pageLooksAdult(url, cookieFor(url)) }
+    /** Digita a pesquisa na barra do site e lê a página de resultados. */
+    private suspend fun viaBrowser(s: Source, q: String, ck: String): SearchOut? {
+        val w = WebSearch.search(s.baseUrl, q, ck) ?: return null
+        val d = org.jsoup.Jsoup.parse(w.html, w.url)
+        val hits = io { Net.cards(d) }
+        if (hits.isEmpty()) return null
+        return SearchOut(PageResult(hits, Net.nextPage(d, w.url)), Net.templateFrom(w.url, q) ?: s.searchTemplate)
+    }
+    override suspend fun search(s: Source, q: String): SearchOut {
+        val ck = cookieFor(s.baseUrl)
+        if (s.browserSearch) viaBrowser(s, q, ck)?.let { return it }
+        val (p, t) = io { Net.smartSearch(s.searchTemplate, s.baseUrl, q, ck) }
+        if (s.browserSearch || p.hits.any { Rel.score(q, it.title) > 0 }) return SearchOut(p, t)
+        return viaBrowser(s, q, ck) ?: SearchOut(p, t)
+    }
+    override suspend fun resolveVideos(pageUrl: String) = io { Net.resolveVideos(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun guard(hits: List<Hit>, referer: String): List<Hit> = io { NsfwGuard.analyzeHits(hits, referer) }
+    override suspend fun verifyThumbs(hits: List<Hit>, referer: String): List<Hit> = io { Thumbs.verify(hits, referer) { cookieFor(it) } }
+    override suspend fun thumbHash(url: String, referer: String): Long? = io { Similar.hashOf(url, referer) }
+    override suspend fun countContent(item: Item): Int = io { Net.countContent(item.pageUrl, item.kind, cookieFor(item.pageUrl)) }
+    override suspend fun guardImage(url: String, referer: String): Boolean = io { NsfwGuard.imageAdult(url, referer) }
+    override suspend fun itemLooksAdult(url: String) = io { Net.itemLooksAdult(url, cookieFor(url)) }
+    override suspend fun episodes(pageUrl: String) = io { Net.episodes(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun analyze(base: String) = io { Net.analyze(base, cookieFor(base)) }
+    override suspend fun collectPaged(pageUrl: String) = io { Net.collectPaged(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun renderedHtml(url: String): String? = WebSearch.render(url, cookieFor(url))?.html
+    override suspend fun resolveImages(pageUrl: String) = io { Net.resolveImages(pageUrl, cookieFor(pageUrl)) }
+    override fun cookieHeader(url: String) = cookieFor(url)
+    override suspend fun browse(url: String) = io { Net.browse(url, cookieFor(url)) }
+    override suspend fun loadPage(url: String) = io { Net.page(url, cookieFor(url)) }
+    override suspend fun discoverCategories(base: String) = io { Net.discoverCategories(base, cookieFor(base)) }
+    override suspend fun resolveVideo(pageUrl: String) = io { Net.resolveVideo(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun resolvePages(pageUrl: String) = io { Net.resolvePages(pageUrl, cookieFor(pageUrl)) }
+
+    // ---- downloads (armazenamento privado do app, sem pastas para configurar) ----
+    private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
+    private fun ext(u: String) = u.substringBefore('?').substringAfterLast('.', "jpg").take(4)
+    /**
+     * Baixa para "arquivo.part" e só então renomeia: se a conexão cair, o pedaço fica e o download RETOMA de onde parou (Range).
+     * Se o arquivo final já existe (página de quadrinho baixada antes), pula.
+     */
+    private fun get(url: String, out: File, referer: String, onBytes: (Long, Long) -> Unit = { _, _ -> }) {
+        if (out.exists() && out.length() > 0) { onBytes(out.length(), out.length()); return }
+        val part = File(out.path + ".part")
+        val have = if (part.exists()) part.length() else 0L
+        var rq = Net.req(url, cookieFor(referer), referer)
+        if (have > 0) rq = rq.newBuilder().header("Range", "bytes=$have-").build()
+        Net.http.newCall(rq).execute().use { r ->
+            if (r.code == 416) { part.renameTo(out); return }   // o pedaço já era o arquivo inteiro
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            val body = r.body!!
+            val resumed = have > 0 && r.code == 206
+            val start = if (resumed) have else 0L
+            val len = body.contentLength()
+            val total = if (len < 0) -1L else start + len
+            java.io.FileOutputStream(part, resumed).use { o -> body.byteStream().use { i ->
+                val buf = ByteArray(64 * 1024); var done = start; var n: Int
+                while (i.read(buf).also { n = it } >= 0) { o.write(buf, 0, n); done += n; onBytes(done, total) }
+            } }
+        }
+        if (out.exists()) out.delete()
+        if (!part.renameTo(out)) error("Não consegui gravar o arquivo baixado.")
+    }
+    override suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String = io {
+        var last = -1f
+        fun report(f: Float) { val v = f.coerceIn(0f, 1f); if (v - last >= 0.01f || v >= 1f) { last = v; onProgress(v) } }
+        val root = File(dir, "media").apply { mkdirs() }; val key = sha(item.pageUrl)
+        if (item.kind == Kind.VIDEO) {
+            val all = Net.resolveVideos(item.pageUrl, cookieFor(item.pageUrl))
+            if (all.isEmpty()) error("Não achei o vídeo nessa página.")
+            val ck = cookieFor(item.pageUrl)
+            val v = Net.pickVariant(Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck), maxHeight)
+                ?: error("Não achei uma versão do vídeo que o app consiga baixar.")
+            if (v.hls) {
+                val out = File(root, "$key.ts"); Net.downloadHls(v.url, out, item.pageUrl, ck) { report(it) }; out.absolutePath
+            } else {
+                val out = File(root, if (v.url.substringBefore('?').endsWith(".webm", true)) "$key.webm" else "$key.mp4")
+                get(v.url, out, item.pageUrl) { done, total -> if (total > 0) report(done.toFloat() / total) }; out.absolutePath
+            }
+        } else {
+            val d = File(root, key).apply { mkdirs() }
+            val pages = if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else Net.resolvePages(item.pageUrl, cookieFor(item.pageUrl))
+            if (pages.isEmpty()) error("Não achei imagens nessa página.")
+            pages.forEachIndexed { i, u -> get(u, File(d, "p%04d.%s".format(i, ext(u))), item.pageUrl) { done, total ->
+                report((i + (if (total > 0) done.toFloat() / total else 0f)) / pages.size) } }
+            d.absolutePath
+        }
+    }
+    override suspend fun details(pageUrl: String): PageDetails = io { Net.details(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun discardDownload(item: Item) { io {
+        val key = sha(item.pageUrl)
+        File(dir, "media").listFiles { f -> f.name.startsWith(key) }?.forEach { it.deleteRecursively() }
+    } }
+    override fun deleteLocal(path: String) { File(path).deleteRecursively() }
+    override fun localExists(path: String) = File(path).exists()
+    override fun localPages(path: String): List<Any> = File(path).let { if (it.isDirectory) it.listFiles()!!.sortedBy { f -> f.name } else listOf(it) }
+    override fun firstLocalImage(path: String): Any? = File(path).let { if (it.isDirectory) it.listFiles()?.minByOrNull { f -> f.name } else it }
+
+    // ---- nuvem ----
+    override fun loggedIn() = cloud.loggedIn()
+    override fun email() = cloud.email
+    override suspend fun cloudAuth(email: String, pass: String, signUp: Boolean) = cloud.auth(email, pass, signUp)
+    override fun cloudLogout() = cloud.logout()
+    override fun nick() = cloud.nick
+    override suspend fun cloudSetNick(nick: String) = cloud.setNick(nick)
+    override suspend fun cloudLoadNick() = cloud.loadNick()
+    override suspend fun cloudChangePassword(newPass: String) = cloud.changePassword(newPass)
+    override suspend fun cloudSendIdea(text: String) = cloud.sendIdea(text)
+    override suspend fun cloudIdeas() = cloud.ideas()
+    override suspend fun cloudDeleteIdea(id: String) = cloud.deleteIdea(id)
+    override suspend fun cloudTest(): String = cloud.test()
+    override suspend fun wipeLocal() {
+        for (src in _lib.value.sources) { secrets.put(cookieKey(src.baseUrl), null); secrets.put(credKey(src.baseUrl), null) }
+        withContext(Dispatchers.IO) { File(dir, "media").deleteRecursively(); serCache.clear(); serMiss.clear(); serFile.delete() }
+        mutate { Library() }
+    }
+    override fun biometricEnabled() = secrets.get("bio") == "1"
+    override fun setBiometric(b: Boolean) = secrets.put("bio", if (b) "1" else null)
+    override fun guest() = secrets.get("guest") == "1"
+    override fun setGuest(b: Boolean) = secrets.put("guest", if (b) "1" else null)
+    override suspend fun cloudSync(): SyncResult {
+        val rep = cloud.exchange(_lib.value)
+        mutate { l -> l.merge(rep.remote).let { m -> m.copy(pendingDeletes = m.pendingDeletes - rep.done.toSet()) } }
+        return if (rep.warnings.isEmpty()) SyncResult("Sincronizado ✓", true)
+        else SyncResult("Nem tudo foi para a nuvem:\n" + rep.warnings.joinToString("\n"), false)
+    }
+    override suspend fun onLeave() {
+        if (_lib.value.settings.adultOnStart == "HIDE" && _lib.value.settings.showAdult)
+            mutate { it.copy(settings = it.settings.copy(showAdult = false)) }
+    }
+    // ---- série de origem de um episódio (Central): guardada em arquivo para não procurar de novo ----
+    private val serFile = File(dir, "series_cache.json")
+    private val serCache = java.util.concurrent.ConcurrentHashMap<String, SeriesRef>().also { m ->
+        runCatching { json.decodeFromString<Map<String, SeriesRef>>(serFile.readText()) }.getOrNull()?.let { m.putAll(it) } }
+    private val serMiss = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun saveSeriesCache() = runCatching {
+        if (serCache.size > 500) serCache.keys.take(serCache.size - 500).forEach { serCache.remove(it) }
+        serFile.writeText(json.encodeToString(serCache.toMap()))
+    }
+    override suspend fun seriesOf(s: Source, h: Hit): SeriesRef? {
+        val base = parseEpisodeStrict(h.title)?.first ?: return null
+        val nb = normTitle(base)
+        val key = s.baseUrl + "|" + nb
+        serCache[key]?.let { return it }
+        if (System.currentTimeMillis() - (serMiss[key] ?: 0L) < 30 * 60_000L) return null
+        var found: SeriesRef? = io { runCatching { SeriesFinder.find(h.pageUrl, h.title, h.thumb, cookieFor(h.pageUrl)) }.getOrNull() }
+        if (found == null) found = runCatching {   // plano B: pesquisa o nome da série na própria fonte
+            val out = kotlinx.coroutines.withTimeoutOrNull(15_000) { search(s, base) }
+            val hit = out?.page?.hits?.firstOrNull { parseEpisodeStrict(it.title) == null && normTitle(it.title) == nb && it.pageUrl != h.pageUrl }
+            if (hit != null && io { Net.episodesFromHtml(Net.html(hit.pageUrl, cookieFor(hit.pageUrl)).outerHtml(), hit.pageUrl).size >= 2 })
+                SeriesRef(hit.pageUrl, hit.title, hit.thumb ?: h.thumb) else null
+        }.getOrNull()
+        if (found != null) { serCache[key] = found; io { saveSeriesCache() } } else serMiss[key] = System.currentTimeMillis()
+        return found
+    }
+    override suspend fun taxonomyPage(url: String): PageResult? = io { Taxonomy.expand(url, cookieFor(url)) }
+    override suspend fun checkUpdate(): UpdateInfo? = io {
+        if (Config.GITHUB_REPO.startsWith("SEU-")) return@io null
+        runCatching {
+            val resp = Net.http.newCall(okhttp3.Request.Builder().url("https://api.github.com/repos/${Config.GITHUB_REPO}/releases/latest")
+                .header("Accept", "application/vnd.github+json").build()).execute()
+            val body = resp.use { if (it.isSuccessful) it.body?.string() else null } ?: return@runCatching null
+            val o = Json.parseToJsonElement(body).jsonObject
+            val ver = o["tag_name"]?.jsonPrimitive?.content?.removePrefix("v") ?: return@runCatching null
+            if (!isNewer(ver, Config.APP_VERSION)) return@runCatching null
+            val apk = o["assets"]?.jsonArray?.map { it.jsonObject }
+                ?.firstOrNull { it["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true } ?: return@runCatching null
+            UpdateInfo(ver, o["body"]?.jsonPrimitive?.contentOrNull ?: "", apk["browser_download_url"]!!.jsonPrimitive.content,
+                apk["size"]?.jsonPrimitive?.longOrNull ?: 0L)
+        }.getOrNull()
+    }
+    override suspend fun downloadUpdate(info: UpdateInfo, onProgress: (Float) -> Unit): String = io {
+        val up = File(dir, "updates").apply { mkdirs() }
+        up.listFiles()?.forEach { it.delete() }                       // apaga APKs de atualizações antigas
+        val out = File(up, "Aniteca-${info.version}.apk"); val part = File(up, "Aniteca-${info.version}.part")
+        val client = Net.http.newBuilder().readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build()
+        client.newCall(okhttp3.Request.Builder().url(info.apkUrl).build()).execute().use { r ->
+            if (!r.isSuccessful) error("HTTP ${r.code}")
+            val body = r.body ?: error("resposta vazia")
+            val total = if (body.contentLength() > 0) body.contentLength() else info.sizeBytes
+            var done = 0L; var last = 0f
+            body.byteStream().use { ins -> part.outputStream().use { os ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = ins.read(buf); if (n < 0) break
+                    os.write(buf, 0, n); done += n
+                    if (total > 0) { val pr = done.toFloat() / total; if (pr - last >= 0.01f) { last = pr; onProgress(pr) } }
+                }
+            } }
+        }
+        if (part.length() < 100_000) { part.delete(); error("arquivo muito pequeno (link errado?)") }
+        if (!part.renameTo(out)) error("não consegui salvar o arquivo")
+        out.absolutePath
+    }
+}

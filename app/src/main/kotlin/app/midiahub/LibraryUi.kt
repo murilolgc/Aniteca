@@ -1,0 +1,245 @@
+package app.midiahub
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.math.roundToInt
+
+/** Fitinha vermelha "Novo": entrou episódio/capítulo/página depois que o item foi adquirido. */
+@Composable fun NewRibbon(modifier: Modifier = Modifier) =
+    Text("Novo", modifier.background(Color(0xFFD32F2F), RoundedCornerShape(bottomEnd = 8.dp)).padding(horizontal = 9.dp, vertical = 2.dp),
+        color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+
+/** Biblioteca (um botão só embaixo): botões de Vídeos, Quadrinhos e Imagens no topo; categorias e filtros recolhidos. */
+@Composable fun LibraryScreen(st: AppState, lib: Library, cl: Map<String, String>) {
+    val type = lib.settings.libraryType.coerceIn(0, 2)
+    var filters by remember { mutableStateOf(false) }
+    var libQ by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { st.checkNew() }   // olha se há episódios/páginas novos (aos poucos, sem travar)
+    Column(Modifier.fillMaxSize()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            listOf("Vídeos", "Quadrinhos", "Imagens").forEachIndexed { i, t ->
+                if (type == i) Button({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
+                else OutlinedButton({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
+            }
+            TextButton({ filters = !filters }) { Text(if (filters) "⋯▴" else "⋯") }
+        }
+        OutlinedTextField(libQ, { libQ = it }, Modifier.fillMaxWidth().padding(vertical = 4.dp), singleLine = true, placeholder = { Text("Pesquisar na biblioteca (nome, autor ou tag)") },
+            leadingIcon = { Text("🔎") }, trailingIcon = { if (libQ.isNotEmpty()) TextButton({ libQ = "" }) { Text("✕") } })
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Chip(lib.settings.groupSimilar, "🗂 Agrupar semelhantes") { st.setGroupSimilar(!lib.settings.groupSimilar) }
+            if (st.analysisMsg.isNotBlank()) Text(st.analysisMsg, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
+        }
+        Box(Modifier.weight(1f)) {
+            when (type) { 0 -> LibraryTab(st, lib, Kind.VIDEO, filters, cl, libQ); 1 -> LibraryTab(st, lib, Kind.COMIC, filters, cl, libQ); else -> LibraryTab(st, lib, Kind.IMAGE, filters, cl, libQ) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun LibraryTab(st: AppState, lib: Library, kind: Kind, showFilters: Boolean, cl: Map<String, String>, query: String = "") {
+    var catSel by remember { mutableStateOf("all") }
+    var newCat by remember { mutableStateOf(false) }; var nName by remember { mutableStateOf("") }; var nNsfw by remember { mutableStateOf(false) }
+    var editCat by remember { mutableStateOf<Category?>(null) }; var delCat by remember { mutableStateOf<String?>(null) }
+    val grid = lib.settings.libraryGrid
+    val sort = lib.settings.librarySort
+    val base = lib.items.filter { lib.visible(it) && it.kind == kind }.filter {
+        when {
+            catSel == "all" -> true                           // todas as categorias do tipo (o +18 só aparece com o +18 ligado, com a tag NSFW)
+            catSel == "none" -> !lib.isAdult(it) && it.categories.isEmpty()
+            catSel == "nsfw" -> lib.isAdult(it)
+            catSel == "fav" -> it.fav
+            catSel.startsWith("c:") -> catSel.drop(2) in it.categories
+            else -> true } }.filter {
+        when (lib.settings.libraryDl) { "DL" -> it.localPath != null; "NOT" -> it.localPath == null; else -> true } }.filter {
+        val qn = Rel.norm(query).trim()
+        qn.isEmpty() || Rel.norm(it.title).contains(qn) || Rel.norm(it.author).contains(qn) || it.tags.any { t -> Rel.norm(t.name).contains(qn) } }
+    val entries = buildEntries(lib, base, sort, group = kind != Kind.IMAGE, cl = cl)
+    val cats = lib.categories.filter { lib.settings.showAdult || !it.nsfw }
+    val header: @Composable () -> Unit = {
+        if (showFilters) Column {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip(sort == "LAST_SEEN", "🕘 Último visto") { st.setLibrarySort("LAST_SEEN") }
+                Chip(sort == "ADDED", "🆕 Adicionados") { st.setLibrarySort("ADDED") }
+                Chip(sort == "AZ", "A–Z") { st.setLibrarySort("AZ") }
+                Chip(sort == "ZA", "Z–A") { st.setLibrarySort("ZA") }
+                AssistChip({ st.setLibraryGrid(!grid) }, { Text(if (grid) "☰ Lista" else "▦ Blocos") })
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip(lib.settings.libraryDl == "ALL", "Baixados e online") { st.setLibraryDl("ALL") }
+                Chip(lib.settings.libraryDl == "DL", "📱 Só baixados") { st.setLibraryDl("DL") }
+                Chip(lib.settings.libraryDl == "NOT", "☁ Só não baixados") { st.setLibraryDl("NOT") }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip(catSel == "all", "Todas") { catSel = "all" }; Chip(catSel == "none", "Sem categoria") { catSel = "none" }; Chip(catSel == "fav", "❤ Favoritos") { catSel = "fav" }
+                cats.forEach { c -> Chip(catSel == "c:${c.name}", c.name) { catSel = "c:${c.name}" } }
+                if (lib.settings.showAdult) Chip(catSel == "nsfw", "NSFW") { catSel = "nsfw" }
+                AssistChip({ newCat = true }, { Text("＋ Categoria") }) }
+            if (catSel.startsWith("c:")) Row {
+                TextButton({ editCat = lib.categories.firstOrNull { it.name == catSel.drop(2) } }) { Text("✎ Editar \"${catSel.drop(2)}\"") }
+                TextButton({ delCat = catSel.drop(2) }) { Text("🗑 Excluir") }
+            }
+        }
+    }
+    if (grid) LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) { header() }
+        gridItems(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(st, lib, e.item); is Group -> GroupCard(st, lib, e) } }
+    } else LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item { header() }
+        items(entries, key = { it.key }) { e -> when (e) { is Single -> LibRow(st, lib, e.item); is Group -> GroupRow(st, lib, e) } }
+    }
+    if (newCat) AlertDialog({ newCat = false }, title = { Text("Nova categoria") },
+        text = { Column { OutlinedTextField(nName, { nName = it }, label = { Text("Nome") }, singleLine = true)
+            if (lib.settings.showAdult) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(nNsfw, { nNsfw = it }); Text("Categoria NSFW") } } },
+        confirmButton = { TextButton({ st.addCategory(nName, nNsfw); nName = ""; nNsfw = false; newCat = false }) { Text("Criar") } },
+        dismissButton = { TextButton({ newCat = false }) { Text("Cancelar") } })
+    editCat?.let { c -> EditCategoryDialog(st, c, { old, new -> if (catSel == "c:$old") catSel = "c:$new" }) { editCat = null } }
+    delCat?.let { n -> ConfirmDeleteCategory(st, n, { catSel = "all" }) { delCat = null } }
+}
+
+/** Etiqueta que marca conteúdo +18 (aparece só com o +18 ligado). */
+@Composable fun NsfwTag() = Text("NSFW", Modifier.background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+
+/** Linha de estado: onde parou (minuto/página), duração, e se já viu/leu por completo. */
+@Composable fun StatusLine(s: Status?, modifier: Modifier = Modifier) {
+    if (s == null) return
+    Column(modifier) {
+        Text(s.label, style = MaterialTheme.typography.labelSmall, color = if (s.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
+        s.frac?.let { f -> LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().height(3.dp)) }
+    }
+}
+
+fun doneEntry(st: AppState, i: Item, status: Status?): Pair<String, () -> Unit> =
+    (if (status?.done == true) "○ Marcar como não visto/lido" else "✓ Marcar como visto/lido") to { st.setDone(i.pageUrl, status?.done != true) }
+
+/** Capas em camadas, como uma pasta: a do "1" na frente e as seguintes aparecendo por trás. */
+@Composable fun StackedCover(covers: List<Any?>, aspect: Float, modifier: Modifier = Modifier) {
+    val n = minOf(3, maxOf(1, covers.size)); val step = 8.dp
+    Box(modifier.fillMaxWidth().aspectRatio(aspect)) {
+        for (idx in n - 1 downTo 0) {
+            Thumb(covers.getOrNull(idx), null, Modifier.fillMaxSize()
+                .padding(start = step * idx, bottom = step * idx, end = step * (n - 1 - idx), top = step * (n - 1 - idx))
+                .clip(RoundedCornerShape(8.dp)).border(1.dp, Color(0x88000000), RoundedCornerShape(8.dp)))
+        }
+    }
+}
+
+private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3).map { i -> i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb }
+
+/** Bloco grande da biblioteca: imagem em destaque, toque para abrir. */
+@Composable fun LibCard(st: AppState, lib: Library, i: Item) {
+    val status = libStatus(lib, i)
+    Column(Modifier.clickable { st.viewing = i }) {
+        Box {
+            Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title,
+                Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.VIDEO) 16 / 9f else if (i.kind == Kind.IMAGE) 1f else 0.72f).clip(RoundedCornerShape(8.dp)))
+            if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart))
+        }
+        Text(i.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)
+        if (i.author.isNotBlank()) Text("✍ ${i.author}", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+        if (lib.settings.showAdult && lib.isAdult(i)) NsfwTag()
+        Text((if (i.localPath != null) "Baixado" else "Só online") + (if (i.categories.isEmpty()) "" else " · " + i.categories.joinToString()), maxLines = 1, style = MaterialTheme.typography.labelSmall)
+        StatusLine(status)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            DownloadButton(st, i)
+            ItemMenu(listOf(
+                doneEntry(st, i, status),
+                "✎ Editar" to { st.editing = i },
+                "📁 Categorias" to { st.picker = PickerReq(i.categories) { c -> st.setCategories(i, c) } },
+                (if (i.adult) "Tirar da área restrita" else "Mover para área restrita") to { st.toggleItemAdult(i) },
+                "✖ Remover da biblioteca" to { st.removeItem(i) }))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun LibRow(st: AppState, lib: Library, i: Item) {
+    val status = libStatus(lib, i)
+    Column {
+        ListItem(
+            leadingContent = { Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
+            headlineContent = { Text(i.title, maxLines = 2) },
+            supportingContent = { Column {
+                if (i.hasNew()) NewRibbon()
+                if (i.author.isNotBlank()) Text("✍ ${i.author}", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
+                if (lib.settings.showAdult && lib.isAdult(i)) NsfwTag()
+                Text((if (i.localPath != null) "Baixado" else "Só online") + " · " + i.categories.joinToString().ifBlank { "Sem categoria" }); StatusLine(status) } })
+        FlowRow { TextButton({ st.viewing = i }) { Text("▶ Abrir") }
+            DownloadButton(st, i)
+            TextButton({ st.picker = PickerReq(i.categories) { c -> st.setCategories(i, c) } }) { Text("📁 Categorias") }
+            ItemMenu(listOf(
+                doneEntry(st, i, status),
+                "✎ Editar" to { st.editing = i },
+                (if (i.adult) "Tirar da área restrita" else "Mover para área restrita") to { st.toggleItemAdult(i) }))
+            TextButton({ st.removeItem(i) }) { Text("✖ Remover") } }
+    }
+}
+
+/** Série detectada (continuações): capas em camadas, contagem, onde parou e o próximo a ver/ler. */
+@Composable fun GroupCard(st: AppState, lib: Library, g: Group) {
+    val gi = groupInfo(lib, g)
+    val k = g.items.first().kind
+    Column(Modifier.clickable { st.groupKey = g.sKey }) {
+        Box {
+            StackedCover(coversOf(st, g.items), if (k == Kind.VIDEO) 16 / 9f else 0.72f)
+            if (g.items.any { it.hasNew() }) NewRibbon(Modifier.align(Alignment.TopStart))
+        }
+        Text("📚 " + g.base, maxLines = 2, style = MaterialTheme.typography.bodySmall)
+        Text("${g.items.size} " + (if (k == Kind.VIDEO) "episódios/temporadas" else "capítulos/volumes"), style = MaterialTheme.typography.labelSmall)
+        StatusLine(gi.status)
+        gi.next?.let { Text("Continuar: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+    }
+}
+
+@Composable fun GroupRow(st: AppState, lib: Library, g: Group) {
+    val gi = groupInfo(lib, g)
+    val k = g.items.first().kind
+    ListItem(modifier = Modifier.clickable { st.groupKey = g.sKey },
+        leadingContent = { StackedCover(coversOf(st, g.items), 1f, Modifier.size(64.dp)) },
+        headlineContent = { Text("📚 " + g.base, maxLines = 2) },
+        supportingContent = { Column {
+            if (g.items.any { it.hasNew() }) NewRibbon()
+            Text("${g.items.size} " + (if (k == Kind.VIDEO) "episódios/temporadas" else "capítulos/volumes"))
+            StatusLine(gi.status)
+            gi.next?.let { Text("Continuar: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+        } })
+}

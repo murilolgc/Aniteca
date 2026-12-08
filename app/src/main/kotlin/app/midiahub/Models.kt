@@ -1,0 +1,78 @@
+package app.midiahub
+import kotlinx.serialization.Serializable
+
+enum class Kind { VIDEO, COMIC, IMAGE }
+
+@Serializable data class SiteCat(val name: String, val url: String)
+
+/** Fonte = site que você cola. A chave é o baseUrl. O cookie de login fica à parte, no cofre do aparelho. */
+@Serializable data class Source(val baseUrl: String, val name: String, val searchTemplate: String? = null,
+    val kind: Kind = Kind.VIDEO, val adult: Boolean = false, val status: String = "UNKNOWN", val note: String = "", val cats: List<SiteCat> = emptyList(), val browserSearch: Boolean = false,
+    val favorite: Boolean = false)   // favorita: já vem marcada na pesquisa
+/** O link web (pageUrl) é separado do arquivo baixado (localPath). Apagar download só zera localPath. */
+@Serializable data class Item(val pageUrl: String, val sourceUrl: String, val title: String, val thumb: String? = null,
+    val kind: Kind, val adult: Boolean = false, val category: String? = null, val localPath: String? = null, val updatedMs: Long = 0, val addedMs: Long = 0,
+    val categories: List<String> = emptyList(),   // [category] é o campo antigo (uma só); ao abrir vira [categories]
+    val author: String = "",          // autor/artista (vem do resultado da busca ou da edição)
+    val thumbHash: Long = 0,          // "impressão digital" da capa (mini IA de semelhança); 0 = ainda não calculada; fica só no aparelho
+    val baseCount: Int = 0,           // episódios/capítulos/páginas conhecidos quando você adquiriu (ou abriu) o item; 0 = ainda não medido
+    val liveCount: Int = 0,           // o que a última checagem encontrou; maior que baseCount = tem coisa nova
+    val checkedMs: Long = 0,          // última vez que o app olhou se há novidade
+    val desc: String = "",            // descrição que o site dá (guardada para ler offline)
+    val tags: List<Tag> = emptyList(), // tags/gêneros do site (com o link da tag no próprio site)
+    val fav: Boolean = false,         // favoritado (coração)
+    val dlStatus: String = "",        // só no aparelho: "" | "RUN" (baixando) | "INT" (interrompido: toque para retomar)
+    val dlHeight: Int = 0,            // qualidade escolhida no download (para retomar igual)
+    val dlPct: Float = 0f)            // onde o download parou
+/** Tag/gênero de um site. [url] é a página da tag no próprio site (lista os itens com essa tag). */
+@Serializable data class Tag(val name: String, val url: String = "")
+/** Item aberto alguma vez (mesmo sem estar na biblioteca), com as tags do site. */
+@Serializable data class Seen(val pageUrl: String, val sourceUrl: String, val title: String, val thumb: String? = null, val kind: Kind, val tags: List<Tag> = emptyList(), val atMs: Long = 0)
+/** Ideia/pedido enviado por um usuário ao admin. */
+@Serializable data class Idea(val id: String = "", val nick: String = "", val email: String? = null, val text: String = "", val created_at: String = "")
+/** Descrição, tags e autor lidos da página de um item. */
+data class PageDetails(val desc: String, val tags: List<Tag>, val author: String?)
+fun Item.hasNew() = baseCount > 0 && liveCount > baseCount
+@Serializable data class Category(val name: String, val nsfw: Boolean = false)
+/** Onde você parou: minuto (vídeo) ou página (quadrinho), duração/total, se terminou, e a série/episódio a que pertence. */
+@Serializable data class Progress(val pageUrl: String, val positionMs: Long = 0, val pageIndex: Int = 0, val updatedMs: Long = 0,
+    val durationMs: Long = 0, val total: Int = 0, val done: Boolean = false, val parent: String = "", val label: String = "")
+@Serializable data class Settings(val showAdult: Boolean = false, val autoDetect: Boolean = true, val gridView: Boolean = true, val adultOnStart: String = "HIDE", val filterByName: Boolean = true, val libraryGrid: Boolean = true, val librarySort: String = "LAST_SEEN", val guardStrict: Boolean = false,
+    val libraryDl: String = "ALL",
+    val searchAuthor: Boolean = true,   // a busca também procura pelo autor
+    val groupSimilar: Boolean = false,
+    val theme: String = "TOMATO", val themeMs: Long = 0,
+    val libraryType: Int = 0,
+    val avatarEmoji: String = "", val avatarColor: Long = 0, val avatarVer: Long = 0)   // ícone de perfil: emoji (vazio = inicial do nome), cor (0 = padrão) e foto (versão > 0 = tem foto); só no aparelho   // última aba da biblioteca: 0 vídeos, 1 quadrinhos, 2 imagens (volta nela ao reabrir)   // aparência: TOMATO (nova) ou ORIGINAL; salva na conta  // biblioteca: agrupar semelhantes/continuações (mini IA de nome e capa)   // filtro da biblioteca: ALL (todos), DL (só baixados), NOT (só não baixados)
+@Serializable data class Library(
+    val sources: List<Source> = emptyList(), val items: List<Item> = emptyList(),
+    val categories: List<Category> = emptyList(), val progress: List<Progress> = emptyList(),
+    val settings: Settings = Settings(), val pendingDeletes: List<String> = emptyList(),
+    val seen: List<Seen> = emptyList())   // últimos itens abertos (com tags): alimenta as recomendações; só no aparelho
+
+sealed interface Health {
+    object Ok : Health
+    data class Dead(val why: String) : Health
+    data class Moved(val to: String) : Health
+}
+/** Resultado da busca. [adult]: o próprio resultado parece conteúdo +18. [kind]: vídeo/quadrinho/imagem, detectado pelo resultado. */
+data class Hit(val title: String, val pageUrl: String, val thumb: String?, val adult: Boolean = false, val kind: Kind? = null,
+    val author: String? = null, val alts: List<String> = emptyList())   // [alts]: outros endereços da miniatura, para tentar se o principal falhar
+/** Endereço de vídeo achado pelo "modo compatível", com o Referer e o cookie com que a página o pediu. */
+data class Sniffed(val url: String, val referer: String, val cookie: String)
+/** Episódio/capítulo achado dentro da página de uma série. */
+data class Episode(val title: String, val url: String, val number: Double?)
+/** Resultado da análise dos primeiros resultados de um site: tipo provável e se parece adulto. */
+data class Analysis(val kind: Kind?, val adult: Boolean)
+
+/** Uma página de resultados e o endereço da próxima página (se o site tiver). */
+data class PageResult(val hits: List<Hit>, val next: String?)
+/** Resultado de uma busca: a página e o modelo de busca que funcionou (para o app lembrar). */
+data class SearchOut(val page: PageResult, val template: String?)
+
+fun Library.isAdult(i: Item) = i.adult || categories.any { it.nsfw && it.name in i.categories }
+/** Converte o campo antigo (uma categoria) para a lista de categorias. */
+fun Library.migrated(): Library = if (items.none { it.category != null }) this
+    else copy(items = items.map { if (it.category == null) it else it.copy(category = null, categories = (it.categories + it.category).distinct()) })
+fun Library.visible(i: Item) = settings.showAdult || !isAdult(i)
+fun isDirectImage(u: String) = Regex(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$", RegexOption.IGNORE_CASE).matches(u)
