@@ -221,7 +221,7 @@ class Cloud(private val secrets: SecretStore) {
         } catch (e: Exception) { return@withContext "✗ Sem conexão com a nuvem (${e.javaClass.simpleName}). Confira a internet do celular." }
         if (!loggedIn()) sb.appendLine("✗ Sem conta conectada") else try {
             val okTables = mutableListOf<String>(); val denied = mutableListOf<String>()
-            for (t in listOf("sources", "items", "categories", "progress", "prefs")) {
+            for (t in listOf("sources", "items", "categories", "progress", "prefs", "profiles", "ideas")) {
                 val r = authed("GET", "/rest/v1/$t?select=*&limit=1")
                 when {
                     r.first == 200 -> { okTables += t; sb.appendLine("✓ Tabela $t") }
@@ -234,7 +234,9 @@ class Cloud(private val secrets: SecretStore) {
             val cols = mapOf("sources" to "browser_search,favorite", "items" to "category,categories,updated_ms,added_ms,author,base_count,live_count,tags,descr,fav", "progress" to "duration_ms,total,done,parent,label")
             val missing = cols.filter { (t, c) -> t in okTables && authed("GET", "/rest/v1/$t?select=$c&limit=1").first == 400 }.keys
             if (missing.isNotEmpty()) sb.appendLine("✗ Faltam colunas novas em: ${missing.joinToString()}. Rode o supabase_completo.sql no Supabase.")
-            else if (okTables.size == 5) sb.appendLine("✓ Colunas novas presentes")
+            else if (okTables.size == 7) sb.appendLine("✓ Colunas novas presentes")
+            val absent = listOf("prefs", "profiles", "ideas").filter { it !in okTables && it !in denied }
+            if (absent.isNotEmpty() || missing.isNotEmpty()) sb.appendLine("➜ Toque em Copiar SQL da nuvem, abra Supabase > SQL Editor, cole e clique em Run. Depois toque em Testar a nuvem de novo.")
         } catch (e: CloudException) { sb.appendLine("✗ ${e.message}") }
         sb.toString().trim()
     }

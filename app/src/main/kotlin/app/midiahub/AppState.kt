@@ -117,7 +117,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         if (!backend.loggedIn()) return
         syncMsg = "Sincronizando…"
         syncMsg = try { val r = backend.cloudSync(); dirty = false; r.msg }   // o que falhou é reenviado na próxima rodada (a cada ~2 min ou ao mexer em algo)
-        catch (e: java.io.IOException) { "Sem conexão: as alterações ficam pendentes e sobem sozinhas quando a conexão voltar." }
+        catch (e: java.io.IOException) { "Sem conexão com a nuvem (${e.javaClass.simpleName}): as alterações ficam pendentes e sobem sozinhas quando a conexão voltar." }
         catch (e: Exception) { "Erro na nuvem: ${e.message}" }
     }
     fun sync() { scope.launch { doSync() } }
@@ -344,7 +344,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                         val fresh = vetted(backend.guard(newHits, s.baseUrl), s.baseUrl, false)
                         val keep = fresh.filter { !strict || q == null || inCat || relScore(q, it) > 0 }
                         add += keep.map { s to it }
-                        visibleNew += keep.count { (showAdult || !it.adult) && (kf == null || (it.kind ?: s.kind) == kf) }
+                        visibleNew += keep.count { (showAdult || !it.adult) && (kf == null || effKind(s, it) == kf) }
                         val nx = p.next
                         if (nx != null && nx != url && newHits.isNotEmpty()) cursors[base] = nx else cursors.remove(base)
                     } catch (e: Exception) { cursors.remove(base) }
@@ -398,7 +398,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun setGridView(b: Boolean) = mutate(sync = false) { it.copy(settings = it.settings.copy(gridView = b)) }
     /** Adiciona à biblioteca. Antes, a mini IA compara nome e capa com o que você já tem e avisa se já existe (números ao lado do nome = continuação, não conta). */
     fun saveHit(s: Source, h: Hit, cats: List<String>, force: Boolean = false) {
-        val kind = h.kind ?: s.kind
+        val kind = effKind(s, h)
         scope.launch {
             val hash = h.thumb?.let { withTimeoutOrNull(8000) { backend.thumbHash(it, h.pageUrl) } } ?: 0L
             if (!force) {

@@ -126,8 +126,9 @@ object Net {
     /** Tipo do resultado (vídeo, quadrinho ou imagem) pelo endereço e título; null se não der para saber. */
     private fun kindOfHit(title: String, href: String): Kind? {
         val t = (href + " " + title).lowercase()
-        val v = if (vidRx.containsMatchIn(t)) 2 else 0
-        val c = if (comRx.containsMatchIn(t)) 2 else 0
+        val hk = hostKind(href)   // site de anime: vídeo ganha (o nome do site pesa mais que palavras soltas no endereço)
+        val v = (if (vidRx.containsMatchIn(t)) 2 else 0) + (if (hk == Kind.VIDEO) 3 else 0)
+        val c = (if (comRx.containsMatchIn(t)) 2 else 0) + (if (hk == Kind.COMIC) 3 else 0)
         val i = if (imgExt.containsMatchIn(href) || imgRx.containsMatchIn(t)) 2 else 0
         val m = maxOf(v, c, i); if (m == 0) return null
         if (listOf(v, c, i).count { it == m } > 1) return null
@@ -742,6 +743,7 @@ object Net {
         if (rxV.containsMatchIn(site)) v += 3
         if (rxC.containsMatchIn(site)) c += 3
         if (rxI.containsMatchIn(site)) im += 2
+        when (hostKind(base)) { Kind.VIDEO -> v += 8; Kind.COMIC -> c += 8; else -> {} }   // o nome do site decide em caso de dúvida
         val kind = listOf(Kind.VIDEO to v, Kind.COMIC to c, Kind.IMAGE to im).maxByOrNull { it.second }?.takeIf { it.second > 0 }?.first
         val meta = d.select("meta").any { it.attr("name").equals("rating", true) && it.attr("content").lowercase().let { x -> "adult" in x || "mature" in x || "rta-5042" in x } }
         val guarded = NsfwGuard.analyzeHits(hits.take(12), base)   // mini IA: texto + miniaturas dos primeiros resultados

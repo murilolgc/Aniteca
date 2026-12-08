@@ -65,7 +65,7 @@ import kotlin.math.roundToInt
     val loggedPool = if (tick >= 0) pool.filter { (effective.isEmpty() || it.baseUrl in effective) && st.backend.hasCookie(it.baseUrl) } else emptyList()
     val grid = lib.settings.gridView
     val libUrls = remember(lib.items) { lib.items.map { it.pageUrl }.toSet() }
-    val shown = st.results.filter { (s, h) -> (lib.settings.showAdult || !h.adult) && (kind == null || (h.kind ?: s.kind) == kind) }
+    val shown = st.results.filter { (s, h) -> (lib.settings.showAdult || !h.adult) && (kind == null || effKind(s, h) == kind) }
     val bySource = remember(shown) { shown.groupBy { it.first.baseUrl }.values.map { l -> l.first().first to l.map { it.second } } }
     LaunchedEffect(kind) { st.kindFilter = kind }
     val focus = LocalFocusManager.current
@@ -197,7 +197,7 @@ import kotlin.math.roundToInt
         HorizontalDivider()
         LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(top = 8.dp)) {
             items(hits, key = { it.pageUrl }) { h ->
-                val k = h.kind ?: s.kind
+                val k = effKind(s, h)
                 HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier.width(if (k == Kind.VIDEO) 190.dp else 120.dp), onAuthor)
             }
         }
@@ -206,8 +206,8 @@ import kotlin.math.roundToInt
 
 /** Bloco grande: miniatura em destaque, bom para ver mais opções em menos espaço. */
 @Composable fun HitCard(st: AppState, s: Source, h: Hit, inLib: Boolean = false, tag: Boolean = false, modifier: Modifier = Modifier, onAuthor: (String) -> Unit = {}) {
-    Column(modifier.clickable { st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, h.kind ?: s.kind, s.adult || h.adult, author = h.author ?: "") }) {
-        Thumb(h.thumb, h.title, Modifier.fillMaxWidth().aspectRatio(if ((h.kind ?: s.kind) == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
+    Column(modifier.clickable { st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), s.adult || h.adult, author = h.author ?: "") }) {
+        Thumb(h.thumb, h.title, Modifier.fillMaxWidth().aspectRatio(if (effKind(s, h) == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
         Text(h.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)
         h.author?.let { a -> Text("✍ $a", Modifier.clickable { onAuthor(a) }, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
         if (inLib) Text("✓ Na biblioteca", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -226,7 +226,7 @@ import kotlin.math.roundToInt
                 h.author?.let { a -> Text("✍ $a", Modifier.clickable { onAuthor(a) }, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium) }
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(s.name + (if (inLib) " · ✓ Na biblioteca" else "")); if (tag) { Spacer(Modifier.width(6.dp)); NsfwTag() } }
             } })
-        Row { TextButton({ st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, h.kind ?: s.kind, s.adult || h.adult, author = h.author ?: "") }) { Text("▶ Ver") }
+        Row { TextButton({ st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), s.adult || h.adult, author = h.author ?: "") }) { Text("▶ Ver") }
             TextButton({ st.picker = PickerReq(emptyList()) { c -> st.saveHit(s, h, c) } }) { Text("＋ Salvar") } }
     }
 }

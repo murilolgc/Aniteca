@@ -4,6 +4,10 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.10.1",
+        added = listOf("Ajustes → Conta e nuvem → Copiar SQL da nuvem: copia o script do Supabase para colar no SQL Editor", "Testar a nuvem agora confere também as tabelas de apelidos e de ideias"),
+        changed = listOf("Sites de anime (ex.: animesonlinecc.to) abrem como vídeo e não como quadrinho: o nome do site pesa na escolha do tipo"),
+        removed = emptyList()),
     Version("0.10.0",
         added = listOf("Atualização dentro do app: ao abrir, o Aniteca procura versão nova no GitHub e mostra o que mudou; toque em Baixar e atualizar e depois em Instalar", "Ajustes → Versões ganhou o botão Buscar atualização",
             "Central: ao achar um episódio nas novidades ou nas recomendações, o app procura a série/anime de origem e mostra a série (o episódio só aparece se a série já está na sua biblioteca)",

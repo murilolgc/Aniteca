@@ -5,7 +5,7 @@ object Config {
     const val SUPABASE_URL = "https://wyztmxuhccjoekdijezy.supabase.co"
     const val ANON_KEY = "sb_publishable_OXHY6A5UYrpEU_47Ibq_qQ_AePwHrHD"   // chave publishable: pode ficar no app
     const val GITHUB_REPO = "murilolgc/Aniteca"                               // TROQUE: "seu-usuario-github/nome-do-repositorio" (de onde saem as atualizações)
-    const val APP_VERSION = "0.10.0"
+    const val APP_VERSION = "0.10.1"
     const val ADMIN_EMAIL = "murilolgc@gmail.com"                          // conta admin (recebe as ideias dos usuários)
 }
 

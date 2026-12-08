@@ -90,7 +90,7 @@ class CentralCard(val hit: Hit, val source: Source, val series: Boolean, val inL
 fun centralCards(st: AppState, lib: Library, s: Source, hits: List<Hit>): List<CentralCard> {
     val out = ArrayList<CentralCard>(); val used = HashSet<String>()
     for (h in hits) {
-        val kind = h.kind ?: s.kind
+        val kind = effKind(s, h)
         val adult = s.adult || h.adult
         fun plain() {
             if (!used.add(h.pageUrl)) return
@@ -116,7 +116,7 @@ fun centralCards(st: AppState, lib: Library, s: Source, hits: List<Hit>): List<C
     val inLib = c.inLib ?: lib.items.firstOrNull { it.pageUrl == c.hit.pageUrl }
     PosterCard(c.hit.thumb, c.hit.title, c.hit.author, 130.dp, action = {
         if (inLib != null) Text("✓ Na biblioteca", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        else AddBar(if (c.series && c.hit.kind == Kind.VIDEO) "＋ Série/Anime" else "＋ Biblioteca") {
+        else AddBar(if (c.series && effKind(c.source, c.hit) == Kind.VIDEO) "＋ Série/Anime" else "＋ Biblioteca") {
             st.picker = PickerReq(emptyList()) { cats -> st.saveHit(c.source, c.hit, cats) }
         }
     }) { st.viewing = c.open }

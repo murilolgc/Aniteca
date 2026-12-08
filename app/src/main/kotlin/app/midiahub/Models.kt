@@ -76,3 +76,13 @@ fun Library.migrated(): Library = if (items.none { it.category != null }) this
     else copy(items = items.map { if (it.category == null) it else it.copy(category = null, categories = (it.categories + it.category).distinct()) })
 fun Library.visible(i: Item) = settings.showAdult || !isAdult(i)
 fun isDirectImage(u: String) = Regex(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$", RegexOption.IGNORE_CASE).matches(u)
+
+/** Dica do tipo pelo nome do site (animesonlinecc.to = vídeo; mangalivre = quadrinho). Se o nome servir para os dois ou para nenhum, null. */
+fun hostKind(url: String): Kind? {
+    val h = url.substringAfter("://").substringBefore("/").lowercase()
+    val v = Regex("anime|donghua|dorama|filme|assistir|flix|goyabu|animefire|betteranime|hinata").containsMatchIn(h)
+    val c = Regex("manga|manhwa|manhua|hqs?now|hqs\\b|comic|scan|webtoon|toon|leitor").containsMatchIn(h)
+    return if (v && !c) Kind.VIDEO else if (c && !v) Kind.COMIC else null
+}
+/** Tipo que vale para um resultado: o do próprio resultado; senão o da fonte (corrigido se o nome do site deixa claro que é de anime). */
+fun effKind(s: Source, h: Hit): Kind = h.kind ?: if (s.kind == Kind.COMIC && hostKind(s.baseUrl) == Kind.VIDEO) Kind.VIDEO else s.kind

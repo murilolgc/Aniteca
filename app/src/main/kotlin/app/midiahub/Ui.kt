@@ -420,6 +420,8 @@ private fun DrawScope.drawPhoneIcon() {
             item { Text(st.syncMsg.ifBlank { "Tudo que você faz (fontes, biblioteca, progresso) é enviado para a nuvem sozinho." }, style = MaterialTheme.typography.labelMedium) }
             item { Button({ st.sync() }, enabled = !st.busy) { Text("Sincronizar agora") } }
             item { OutlinedButton({ st.testCloud() }) { Text("Testar a nuvem") } }
+            item { val clip = androidx.compose.ui.platform.LocalClipboardManager.current; var copied by remember { mutableStateOf(false) }
+                OutlinedButton({ clip.setText(androidx.compose.ui.text.AnnotatedString(CLOUD_SQL)); copied = true }) { Text(if (copied) "SQL copiado ✓ (cole no Supabase)" else "Copiar SQL da nuvem") } }
             if (st.testMsg.isNotBlank()) item { Text(st.testMsg, style = MaterialTheme.typography.labelSmall) }
             item { TextButton({ st.logoutStage = 1 }) { Text("Sair da conta") } }
             item { Text("Ao sair, fontes, biblioteca e downloads somem deste aparelho. Entrando de novo, tudo volta.", style = MaterialTheme.typography.labelSmall) }
@@ -570,7 +572,8 @@ private fun DrawScope.drawPhoneIcon() {
  * (sem mídia, só uma lista), os episódios/capítulos detectados. Se o app não achar a mídia, abre a página no modo
  * assistido: fecha pop-ups de tela cheia, clica no player e procura o vídeo para tocar aqui.
  */
-@Composable fun MediaScreen(st: AppState, item: Item, parent: Item?, label: String, onBack: () -> Unit) {
+@Composable fun MediaScreen(st: AppState, itemIn: Item, parent: Item?, label: String, onBack: () -> Unit) {
+    val item = remember(itemIn) { if (itemIn.kind == Kind.COMIC && hostKind(itemIn.pageUrl) == Kind.VIDEO) itemIn.copy(kind = Kind.VIDEO) else itemIn }
     val backend = st.backend
     val lib by backend.lib.collectAsState()
     var cands by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -649,7 +652,8 @@ private fun DrawScope.drawPhoneIcon() {
                         return pg.size >= 3 || (pg.isNotEmpty() && item.kind == Kind.COMIC)
                     }
                     // tenta primeiro o tipo do item; sites mistos podem ter outro tipo
-                    val order = when (item.kind) { Kind.VIDEO -> listOf(0, 1); Kind.COMIC -> listOf(1, 0); Kind.IMAGE -> listOf(2, 1, 0) }
+                    val order = when (item.kind) { Kind.VIDEO -> if (hostKind(url) == Kind.VIDEO) listOf(0) else listOf(0, 1);   // site de anime: nunca cai no leitor de quadrinho (pôsteres viravam "páginas")
+        Kind.COMIC -> listOf(1, 0); Kind.IMAGE -> listOf(2, 1, 0) }
                     var ok = false
                     for (o in order) {
                         ok = when (o) { 0 -> tryVideo(); 1 -> tryComic(); else -> { pages = backend.resolveImages(url); pages.isNotEmpty() } }
