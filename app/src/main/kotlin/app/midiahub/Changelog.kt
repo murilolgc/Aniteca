@@ -4,6 +4,20 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.11.1",
+        added = listOf("Download de vídeo HLS retoma de onde parou (antes recomeçava do zero) e baixa 4 pedaços ao mesmo tempo",
+            "Se a conexão cair, o app tenta de novo sozinho (até 4 vezes) antes de marcar como interrompido, e diz em que % parou"),
+        changed = listOf("Downloads continuam com a tela apagada (o celular não dorme durante o download)"),
+        removed = emptyList()),
+    Version("0.11.0",
+        added = listOf("Completar automático na busca e na pesquisa da biblioteca: a continuação do nome aparece esmaecida e o botão Aceitar escreve o nome inteiro",
+            "O autor aparece junto das informações do anime ou mangá; tocar no nome copia para você colar na busca",
+            "Nova logo: tela de entrada, canto da Biblioteca, marca d'água semi-transparente na Biblioteca, Busca e Ajustes, e ícone do app",
+            "A Biblioteca abre na última categoria que você usou"),
+        changed = listOf("Busca mais limpa: tipos e fontes em linhas que rolam para o lado (Favoritos, Todas ou fontes específicas)",
+            "Favoritar fonte (★) agora fica em Ajustes → Fontes",
+            "Cor dos botões e detalhes: de vermelho para laranja"),
+        removed = emptyList()),
     Version("0.10.1",
         added = listOf("Ajustes → Conta e nuvem → Copiar SQL da nuvem: copia o script do Supabase para colar no SQL Editor", "Testar a nuvem agora confere também as tabelas de apelidos e de ideias"),
         changed = listOf("Sites de anime (ex.: animesonlinecc.to) abrem como vídeo e não como quadrinho: o nome do site pesa na escolha do tipo"),

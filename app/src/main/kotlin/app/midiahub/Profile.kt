@@ -97,7 +97,7 @@ import java.util.Locale
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("❤ Favoritos", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(favs, key = { it.pageUrl }) { f -> PosterCard(f.thumb, f.title, f.author, 110.dp) { st.viewing = f } }
+                            items(favs, key = { it.pageUrl }) { f -> val copyAuthor = rememberAuthorCopy(st); PosterCard(f.thumb, f.title, null, 110.dp, author = f.author.ifBlank { null }, onAuthor = copyAuthor) { st.viewing = f } }
                         }
                     }
                 }
@@ -154,7 +154,7 @@ import java.util.Locale
         }
     }
     val emojis = listOf("", "😀", "😎", "🤖", "🐱", "🐶", "🦊", "🐼", "🐉", "👻", "💀", "🔥", "⚡", "🌙", "⭐", "🍅", "🎮", "📚", "🎧", "🗡️", "🌸", "👑")
-    val colors = listOf(0L, 0xFFE5392F, 0xFFFF8A65, 0xFFFFB74D, 0xFF66BB6A, 0xFF26A69A, 0xFF29B6F6, 0xFF5C6BC0, 0xFFAB47BC, 0xFFEC407A, 0xFF8D6E63, 0xFF607D8B)
+    val colors = listOf(0L, 0xFFD97757, 0xFFFF8A65, 0xFFFFB74D, 0xFF66BB6A, 0xFF26A69A, 0xFF29B6F6, 0xFF5C6BC0, 0xFFAB47BC, 0xFFEC407A, 0xFF8D6E63, 0xFF607D8B)
     val s = lib.settings
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Ícone de perfil", style = MaterialTheme.typography.titleMedium)
@@ -202,7 +202,7 @@ suspend fun saveAvatarPhoto(ctx: android.content.Context, uri: android.net.Uri):
 }
 
 @Composable fun AppearanceSection(st: AppState, lib: Library) {
-    val opts = listOf("TOMATO" to ("Tomato (novo)" to "Escuro com vermelho tomate, capas grandes e cantos arredondados, no estilo do Tomato e do Crunchyroll."),
+    val opts = listOf("TOMATO" to ("Laranja (novo)" to "Escuro com laranja Claude, capas grandes e cantos arredondados."),
         "ORIGINAL" to ("Original" to "O visual de antes."))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Aparência do app", style = MaterialTheme.typography.titleMedium)

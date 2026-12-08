@@ -55,7 +55,7 @@ import kotlin.math.roundToInt
     var q by remember { mutableStateOf("") }; var kind by remember { mutableStateOf<Kind?>(null) }
     var showCats by remember { mutableStateOf(false) }; var catSrc by remember { mutableStateOf<String?>(null) }
     var sel by remember { mutableStateOf<Set<String>?>(null) }   // null = usar as favoritas (ou todas, se não houver favoritas)
-    var showSrc by remember { mutableStateOf(false) }
+    val kindScroll = rememberScrollState(); val srcScroll = rememberScrollState()
     var tagMode by remember { mutableStateOf(false) }   // pesquisar só pela TAG (gênero)
     val vis = lib.sources.filter { lib.settings.showAdult || !it.adult }
     val pool = vis
@@ -65,6 +65,9 @@ import kotlin.math.roundToInt
     val loggedPool = if (tick >= 0) pool.filter { (effective.isEmpty() || it.baseUrl in effective) && st.backend.hasCookie(it.baseUrl) } else emptyList()
     val grid = lib.settings.gridView
     val libUrls = remember(lib.items) { lib.items.map { it.pageUrl }.toSet() }
+    // nomes para completar: pesquisas recentes, biblioteca, o que já foi aberto e o que apareceu na busca
+    val suggPool = remember(lib.settings.searchHistory, lib.items, lib.seen, st.results.size) {
+        (lib.settings.searchHistory + lib.items.map { it.title } + lib.seen.map { it.title } + st.results.map { it.second.title }).filter { it.isNotBlank() }.distinct() }
     val shown = st.results.filter { (s, h) -> (lib.settings.showAdult || !h.adult) && (kind == null || effKind(s, h) == kind) }
     val bySource = remember(shown) { shown.groupBy { it.first.baseUrl }.values.map { l -> l.first().first to l.map { it.second } } }
     LaunchedEffect(kind) { st.kindFilter = kind }
@@ -74,8 +77,7 @@ import kotlin.math.roundToInt
     val rowsState = rememberLazyListState(st.rowsPos.first, st.rowsPos.second)
     DisposableEffect(Unit) { onDispose { st.rowsPos = rowsState.firstVisibleItemIndex to rowsState.firstVisibleItemScrollOffset } }
     val gridState = rememberLazyGridState(); val listState = rememberLazyListState()
-    val go = { if (q.isNotBlank()) { focus.clearFocus(); if (tagMode) st.searchTag(q.trim(), effective) else st.search(q, kind, effective) } }
-    val byAuthor: (String) -> Unit = { a -> q = a; focus.clearFocus(); st.search(a, kind, effective) }
+    val go = { if (q.isNotBlank()) { focus.clearFocus(); st.rememberQuery(q); if (tagMode) st.searchTag(q.trim(), effective) else st.search(q, kind, effective) } }
     // só a barra de pesquisa fica fixa; o resto recolhe ao descer depois da primeira linha e volta ao subir
     val density = LocalDensity.current
     var pinnedPx by remember { mutableStateOf(0f) }; var collPx by remember { mutableStateOf(0f) }
@@ -105,13 +107,13 @@ import kotlin.math.roundToInt
         val topPad = with(density) { (pinnedPx + collPx).toDp() }
         if (expanded == null) {
             LazyColumn(Modifier.fillMaxSize(), state = rowsState, contentPadding = PaddingValues(top = topPad, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(bySource, key = { it.first.baseUrl }) { (s, hits) -> SourceRow(st, lib, s, hits, libUrls, byAuthor) }
+                items(bySource, key = { it.first.baseUrl }) { (s, hits) -> SourceRow(st, lib, s, hits, libUrls) }
             }
         } else if (grid) LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(top = topPad),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            gridItems(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier, byAuthor) }
+            gridItems(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier) }
         } else LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = topPad)) {
-            items(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitRow(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), byAuthor) }
+            items(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitRow(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult)) }
         }
         // parte que recolhe (abaixo da barra)
         Column(Modifier.onSizeChanged { collPx = it.height.toFloat() }.offset { IntOffset(0, (pinnedPx - frac * collPx).roundToInt()) }
@@ -127,26 +129,18 @@ import kotlin.math.roundToInt
                     AssistChip({ st.setGridView(!grid) }, { Text(if (grid) "☰ Lista" else "▦ Blocos") })
                 }
             } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.horizontalScroll(kindScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Chip(kind == null, "Tudo") { kind = null }; Chip(kind == Kind.VIDEO, "Vídeos") { kind = Kind.VIDEO }
                     Chip(kind == Kind.COMIC, "Quadrinhos") { kind = Kind.COMIC }; Chip(kind == Kind.IMAGE, "Imagens") { kind = Kind.IMAGE }
-                    AssistChip({ showCats = !showCats }, { Text(if (showCats) "📂 Esconder categorias" else "📂 Categorias" + (if (st.catMatches.isNotEmpty()) " (${st.catMatches.size})" else "")) })
+                    AssistChip({ showCats = !showCats }, { Text(if (showCats) "📂 Esconder" else "📂 Categorias" + (if (st.catMatches.isNotEmpty()) " (${st.catMatches.size})" else "")) })
                     AssistChip({ st.setFilterByName(!lib.settings.filterByName) }, { Text(if (lib.settings.filterByName) "🎯 Só nomes parecidos" else "🎯 Tudo do site") })
                     AssistChip({ st.setSearchAuthor(!lib.settings.searchAuthor) }, { Text(if (lib.settings.searchAuthor) "👤 Autor: buscando" else "👤 Autor: não") })
                 }
-                if (pool.size > 1) {
-                    AssistChip({ showSrc = !showSrc }, { Text((if (showSrc) "▴ " else "▾ ") + "🌐 Fontes: " +
-                        (if (effective.isEmpty()) "todas" else "${effective.size} de ${pool.size}") + (if (sel == null && favs.isNotEmpty()) " (favoritas)" else "")) })
-                    if (showSrc) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Chip(effective.isEmpty(), "🌐 Todas") { sel = emptySet() }
-                            pool.forEach { s -> Row(verticalAlignment = Alignment.CenterVertically) {
-                                Chip(s.baseUrl in effective, s.name) { sel = if (s.baseUrl in effective) effective - s.baseUrl else effective + s.baseUrl }
-                                TextButton({ st.toggleSourceFavorite(s) }) { Text(if (s.favorite) "★" else "☆") }
-                            } }
-                        }
-                        Text("Toque na ☆ para favoritar: as favoritas já vêm marcadas ao abrir a pesquisa.", style = MaterialTheme.typography.labelSmall)
-                    }
+                if (pool.size > 1) Row(Modifier.horizontalScroll(srcScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("🌐", Modifier.padding(start = 2.dp))
+                    if (favs.isNotEmpty()) Chip(sel == null, "★ Favoritos") { sel = null }
+                    Chip(effective.isEmpty(), "Todas") { sel = emptySet() }
+                    pool.forEach { s -> Chip(s.baseUrl in effective, s.name) { sel = if (s.baseUrl in effective) effective - s.baseUrl else effective + s.baseUrl } }
                 }
                 if (showCats) {
                     if (st.catMatches.isNotEmpty()) {
@@ -169,8 +163,8 @@ import kotlin.math.roundToInt
         // barra de pesquisa: sempre no topo
         Column(Modifier.onSizeChanged { pinnedPx = it.height.toFloat() }.background(MaterialTheme.colorScheme.background)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(q, { q = it }, Modifier.weight(1f), label = { Text(if (tagMode) "Tag (ex.: Ação)" else "Nome, autor ou categoria") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { go() }))
+                AutoCompleteField(q, { q = it }, if (tagMode) emptyList() else suggPool, Modifier.weight(1f),
+                    label = { Text(if (tagMode) "Tag (ex.: Ação)" else "Nome, autor ou categoria") }, onSearch = { go() })
                 FilterChip(tagMode, { tagMode = !tagMode }, { Text("🏷 Tag") }, Modifier.padding(horizontal = 4.dp))
                 Button({ go() }, enabled = !st.busy) { Text("🔎") }
             }
@@ -180,7 +174,7 @@ import kotlin.math.roundToInt
 }
 
 /** Uma linha da busca: o nome do link de origem em cima e, embaixo, os resultados numa roleta horizontal (puxe para a esquerda). */
-@Composable fun SourceRow(st: AppState, lib: Library, s: Source, hits: List<Hit>, libUrls: Set<String>, onAuthor: (String) -> Unit) {
+@Composable fun SourceRow(st: AppState, lib: Library, s: Source, hits: List<Hit>, libUrls: Set<String>) {
     val pos = st.rowPos[s.baseUrl]
     val state = rememberLazyListState(pos?.first ?: 0, pos?.second ?: 0)
     DisposableEffect(s.baseUrl) { onDispose { st.rowPos[s.baseUrl] = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset } }
@@ -198,18 +192,19 @@ import kotlin.math.roundToInt
         LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(top = 8.dp)) {
             items(hits, key = { it.pageUrl }) { h ->
                 val k = effKind(s, h)
-                HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier.width(if (k == Kind.VIDEO) 190.dp else 120.dp), onAuthor)
+                HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier.width(if (k == Kind.VIDEO) 190.dp else 120.dp))
             }
         }
     }
 }
 
 /** Bloco grande: miniatura em destaque, bom para ver mais opções em menos espaço. */
-@Composable fun HitCard(st: AppState, s: Source, h: Hit, inLib: Boolean = false, tag: Boolean = false, modifier: Modifier = Modifier, onAuthor: (String) -> Unit = {}) {
+@Composable fun HitCard(st: AppState, s: Source, h: Hit, inLib: Boolean = false, tag: Boolean = false, modifier: Modifier = Modifier) {
+    val copy = rememberAuthorCopy(st)
     Column(modifier.clickable { st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), s.adult || h.adult, author = h.author ?: "") }) {
         Thumb(h.thumb, h.title, Modifier.fillMaxWidth().aspectRatio(if (effKind(s, h) == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
         Text(h.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)
-        h.author?.let { a -> Text("✍ $a", Modifier.clickable { onAuthor(a) }, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
+        h.author?.takeIf { it.isNotBlank() }?.let { a -> AuthorLine(a, copy, style = MaterialTheme.typography.labelSmall) }
         if (inLib) Text("✓ Na biblioteca", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
         if (tag) NsfwTag()
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -218,12 +213,13 @@ import kotlin.math.roundToInt
     }
 }
 
-@Composable fun HitRow(st: AppState, s: Source, h: Hit, inLib: Boolean = false, tag: Boolean = false, onAuthor: (String) -> Unit = {}) {
+@Composable fun HitRow(st: AppState, s: Source, h: Hit, inLib: Boolean = false, tag: Boolean = false) {
+    val copy = rememberAuthorCopy(st)
     Column {
-        ListItem(leadingContent = { Thumb(h.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
+        ListItem(colors = liClear(), leadingContent = { Thumb(h.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
             headlineContent = { Text(h.title, maxLines = 2) },
             supportingContent = { Column {
-                h.author?.let { a -> Text("✍ $a", Modifier.clickable { onAuthor(a) }, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium) }
+                h.author?.takeIf { it.isNotBlank() }?.let { a -> AuthorLine(a, copy) }
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(s.name + (if (inLib) " · ✓ Na biblioteca" else "")); if (tag) { Spacer(Modifier.width(6.dp)); NsfwTag() } }
             } })
         Row { TextButton({ st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), s.adult || h.adult, author = h.author ?: "") }) { Text("▶ Ver") }

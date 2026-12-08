@@ -88,8 +88,11 @@ import kotlinx.coroutines.launch
                             NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Text(e) }, label = { Text(t, maxLines = 1) }) }
                     }
                 }) { pad ->
-                    Column(Modifier.padding(pad).then(if (tab == 0) Modifier else Modifier.padding(12.dp)).fillMaxSize()) {
-                        when (tab) { 0 -> CentralScreen(st, lib) { tab = 2 }; 1 -> LibraryScreen(st, lib, clusters); 2 -> SearchTab(st, lib); else -> SettingsTab(st, lib) { act -> ageAction = act } }
+                    Box(Modifier.padding(pad).fillMaxSize()) {
+                        if (tab != 0) Watermark()   // logo esmaecida ao fundo: Biblioteca, Busca e Ajustes
+                        Column(Modifier.then(if (tab == 0) Modifier else Modifier.padding(12.dp)).fillMaxSize()) {
+                            when (tab) { 0 -> CentralScreen(st, lib) { tab = 2 }; 1 -> LibraryScreen(st, lib, clusters); 2 -> SearchTab(st, lib); else -> SettingsTab(st, lib) { act -> ageAction = act } }
+                        }
                     }
                 }
                 if (st.showProfile) ProfileScreen(st, lib) { st.showProfile = false }
@@ -137,7 +140,7 @@ import kotlinx.coroutines.launch
     var mail by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(120.dp).clip(RoundedCornerShape(24.dp)))
+        Image(painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(170.dp))
         Text("Aniteca", style = MaterialTheme.typography.headlineLarge)
         Text("Entre na sua conta para guardar suas fontes e sua biblioteca na nuvem e tê-las em qualquer aparelho.", Modifier.padding(vertical = 12.dp))
         OutlinedTextField(mail, { mail = it }, Modifier.fillMaxWidth(), label = { Text("E-mail") }, singleLine = true)
@@ -159,7 +162,7 @@ import kotlinx.coroutines.launch
     fun ask() { if (act != null) AppLock.prompt(act, "Desbloquear Aniteca", { AppLock.locked = false }, { msg = it }) }
     LaunchedEffect(Unit) { ask() }
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(96.dp).clip(RoundedCornerShape(20.dp)))
+        Image(painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(130.dp))
         Text("Aniteca bloqueado 🔒", Modifier.padding(8.dp))
         if (msg.isNotBlank()) Text(msg, style = MaterialTheme.typography.labelSmall)
         Button({ ask() }) { Text("Desbloquear") }
@@ -181,9 +184,10 @@ import kotlinx.coroutines.launch
         } }
         items(lib.sources.filter { lib.settings.showAdult || !it.adult }, key = { it.baseUrl }) { s ->
             Column {
-                ListItem(headlineContent = { Text(s.name) },
+                ListItem(colors = liClear(), headlineContent = { Text((if (s.favorite) "★ " else "") + s.name) },
                     supportingContent = { Text("${s.status} ${s.note}\n${s.baseUrl}\n📂 ${s.cats.size} categoria(s) do site") })
-                FlowRow { TextButton({ st.verifyAsync(s) }) { Text("↻ Verificar") }
+                FlowRow { TextButton({ st.toggleSourceFavorite(s) }) { Text(if (s.favorite) "★ Favorita" else "☆ Favoritar") }
+                    TextButton({ st.verifyAsync(s) }) { Text("↻ Verificar") }
                     TextButton({ st.loginSource = s }) { Text("🌐 Entrar") }
                     TextButton({ edit = s }) { Text("✎ Editar") }
                     TextButton({ st.refreshCats(s) }) { Text("📂 Categorias") }
@@ -265,7 +269,7 @@ import kotlinx.coroutines.launch
             { st.askDownload(sorted) }, { selMode = false; chosen = emptySet() })
         LazyColumn(Modifier.weight(1f)) { items(shown, key = { it.pageUrl }) { i ->
             val status = libStatus(lib, i)
-            ListItem(modifier = Modifier.clickable { if (selMode) { chosen = if (i.pageUrl in chosen) chosen - i.pageUrl else chosen + i.pageUrl } else { st.viewing = i } },
+            ListItem(colors = liClear(), modifier = Modifier.clickable { if (selMode) { chosen = if (i.pageUrl in chosen) chosen - i.pageUrl else chosen + i.pageUrl } else { st.viewing = i } },
                 leadingContent = { if (selMode) Checkbox(i.pageUrl in chosen, { chosen = if (it) chosen + i.pageUrl else chosen - i.pageUrl })
                     else Box { Thumb(i.thumb, null, Modifier.size(width = 84.dp, height = 56.dp).clip(RoundedCornerShape(8.dp))); if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart)) } },
                 headlineContent = { Text((if (status?.done == true) "✓ " else "") + i.title, maxLines = 2) },
@@ -347,7 +351,7 @@ private fun DrawScope.drawPhoneIcon() {
 }
 
 @Composable fun MenuRow(icon: String, title: String, sub: String, onClick: () -> Unit) =
-    ListItem(leadingContent = { Text(icon) }, headlineContent = { Text(title) }, supportingContent = { Text(sub) },
+    ListItem(colors = liClear(), leadingContent = { Text(icon) }, headlineContent = { Text(title) }, supportingContent = { Text(sub) },
         modifier = Modifier.clickable(onClick = onClick))
 
 @Composable fun BackRow(onBack: () -> Unit) = TextButton(onBack) { Text("← Voltar") }
@@ -362,7 +366,7 @@ private fun DrawScope.drawPhoneIcon() {
             else item { MenuRow("💡", "Pedidos", "enviar ideia ao admin") { sec = "requests" } }
             item { MenuRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
             item { MenuRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
-            item { MenuRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Original" else "Tomato (novo)") { sec = "theme" } }
+            item { MenuRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Original" else "Laranja (novo)") { sec = "theme" } }
             item { MenuRow("🔗", "Fontes", "${lib.sources.count { lib.settings.showAdult || !it.adult }} cadastrada(s)") { sec = "sources" } }
             item { MenuRow("☁", "Conta e nuvem", if (st.session) "Conectado: ${st.backend.email() ?: ""}" else "Sem conta") { sec = "account" } }
             item { MenuRow("🔒", "Privacidade", "Ocultação e detecção") { sec = "adult" } }
@@ -550,7 +554,7 @@ private fun DrawScope.drawPhoneIcon() {
         item { UpdateSection(st) }
         items(CHANGELOG, key = { it.name }) { v ->
             Column {
-                ListItem(modifier = Modifier.clickable { open = if (open == v.name) null else v.name },
+                ListItem(colors = liClear(), modifier = Modifier.clickable { open = if (open == v.name) null else v.name },
                     headlineContent = { Text("Versão ${v.name}" + (if (v.name == Config.APP_VERSION) " (atual)" else "")) },
                     trailingContent = { Text(if (open == v.name) "▴" else "▾") })
                 if (open == v.name) Column(Modifier.padding(start = 16.dp, end = 12.dp, bottom = 8.dp)) {
@@ -750,7 +754,7 @@ private fun DrawScope.drawPhoneIcon() {
         LazyColumn(Modifier.weight(1f)) { items(list, key = { it.url }) { e ->
             val s = lib.progress.firstOrNull { it.pageUrl == e.url }?.let { statusOf(it, series.kind) }
             val saved = lib.items.firstOrNull { it.pageUrl == e.url }
-            ListItem(modifier = Modifier.clickable { if (selMode) { chosen = if (e.url in chosen) chosen - e.url else chosen + e.url } else { open(e) } },
+            ListItem(colors = liClear(), modifier = Modifier.clickable { if (selMode) { chosen = if (e.url in chosen) chosen - e.url else chosen + e.url } else { open(e) } },
                 leadingContent = { if (selMode) Checkbox(e.url in chosen, { chosen = if (it) chosen + e.url else chosen - e.url })
                     else Text(if (s?.done == true) "✓" else if (s != null) "▶" else "○") },
                 headlineContent = { Text(e.title, maxLines = 2) },

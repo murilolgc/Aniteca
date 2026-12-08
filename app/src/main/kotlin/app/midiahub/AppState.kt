@@ -462,6 +462,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     // ---- agrupar semelhantes ----
     fun setAvatarLook(emoji: String, color: Long) { mutate(sync = false) { it.copy(settings = it.settings.copy(avatarEmoji = emoji, avatarColor = color)) } }
     fun setAvatarVer(ver: Long) { mutate(sync = false) { it.copy(settings = it.settings.copy(avatarVer = ver)) } }
+    fun setLibCat(v: String) { if (lib.settings.libraryCat != v) mutate(sync = false) { it.copy(settings = it.settings.copy(libraryCat = v)) } }
+    fun rememberQuery(q: String) { val t = q.trim(); if (t.length < 2) return
+        mutate(sync = false) { l -> l.copy(settings = l.settings.copy(searchHistory = (listOf(t) + l.settings.searchHistory.filter { !it.equals(t, true) }).take(60))) } }
     fun setLibType(i: Int) { mutate(sync = false) { it.copy(settings = it.settings.copy(libraryType = i)) } }
     fun setGroupSimilar(b: Boolean) { mutate(sync = false) { it.copy(settings = it.settings.copy(groupSimilar = b)) }; if (b) analyzeLibrary() }
     fun setSearchAuthor(b: Boolean) = mutate(sync = false) { it.copy(settings = it.settings.copy(searchAuthor = b)) }

@@ -42,9 +42,9 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 
-/** Fitinha vermelha "Novo": entrou episódio/capítulo/página depois que o item foi adquirido. */
+/** Fitinha laranja "Novo": entrou episódio/capítulo/página depois que o item foi adquirido. */
 @Composable fun NewRibbon(modifier: Modifier = Modifier) =
-    Text("Novo", modifier.background(Color(0xFFD32F2F), RoundedCornerShape(bottomEnd = 8.dp)).padding(horizontal = 9.dp, vertical = 2.dp),
+    Text("Novo", modifier.background(Color(0xFFD97757), RoundedCornerShape(bottomEnd = 8.dp)).padding(horizontal = 9.dp, vertical = 2.dp),
         color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
 
 /** Biblioteca (um botão só embaixo): botões de Vídeos, Quadrinhos e Imagens no topo; categorias e filtros recolhidos. */
@@ -52,17 +52,20 @@ import kotlin.math.roundToInt
     val type = lib.settings.libraryType.coerceIn(0, 2)
     var filters by remember { mutableStateOf(false) }
     var libQ by remember { mutableStateOf("") }
+    val libPool = remember(lib.items, type) { lib.items.filter { lib.visible(it) && it.kind == listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE)[type] }
+        .flatMap { listOf(it.title, it.author) }.filter { it.isNotBlank() }.distinct() }
     LaunchedEffect(Unit) { st.checkNew() }   // olha se há episódios/páginas novos (aos poucos, sem travar)
     Column(Modifier.fillMaxSize()) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(38.dp))
             listOf("Vídeos", "Quadrinhos", "Imagens").forEachIndexed { i, t ->
                 if (type == i) Button({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
                 else OutlinedButton({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
             }
             TextButton({ filters = !filters }) { Text(if (filters) "⋯▴" else "⋯") }
         }
-        OutlinedTextField(libQ, { libQ = it }, Modifier.fillMaxWidth().padding(vertical = 4.dp), singleLine = true, placeholder = { Text("Pesquisar na biblioteca (nome, autor ou tag)") },
-            leadingIcon = { Text("🔎") }, trailingIcon = { if (libQ.isNotEmpty()) TextButton({ libQ = "" }) { Text("✕") } })
+        AutoCompleteField(libQ, { libQ = it }, libPool, Modifier.fillMaxWidth().padding(vertical = 4.dp), placeholder = { Text("Pesquisar na biblioteca (nome, autor ou tag)") },
+            leadingIcon = { Text("🔎") }, trailing = { if (libQ.isNotEmpty()) TextButton({ libQ = "" }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") } })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Chip(lib.settings.groupSimilar, "🗂 Agrupar semelhantes") { st.setGroupSimilar(!lib.settings.groupSimilar) }
             if (st.analysisMsg.isNotBlank()) Text(st.analysisMsg, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
@@ -75,7 +78,9 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun LibraryTab(st: AppState, lib: Library, kind: Kind, showFilters: Boolean, cl: Map<String, String>, query: String = "") {
-    var catSel by remember { mutableStateOf("all") }
+    var catSel by remember { mutableStateOf(lib.settings.libraryCat.let { c ->
+        if ((c.startsWith("c:") && lib.categories.none { it.name == c.drop(2) }) || (c == "nsfw" && !lib.settings.showAdult)) "all" else c }) }
+    val setCat: (String) -> Unit = { v -> catSel = v; st.setLibCat(v) }
     var newCat by remember { mutableStateOf(false) }; var nName by remember { mutableStateOf("") }; var nNsfw by remember { mutableStateOf(false) }
     var editCat by remember { mutableStateOf<Category?>(null) }; var delCat by remember { mutableStateOf<String?>(null) }
     val grid = lib.settings.libraryGrid
@@ -108,9 +113,9 @@ import kotlin.math.roundToInt
                 Chip(lib.settings.libraryDl == "NOT", "☁ Só não baixados") { st.setLibraryDl("NOT") }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip(catSel == "all", "Todas") { catSel = "all" }; Chip(catSel == "none", "Sem categoria") { catSel = "none" }; Chip(catSel == "fav", "❤ Favoritos") { catSel = "fav" }
-                cats.forEach { c -> Chip(catSel == "c:${c.name}", c.name) { catSel = "c:${c.name}" } }
-                if (lib.settings.showAdult) Chip(catSel == "nsfw", "NSFW") { catSel = "nsfw" }
+                Chip(catSel == "all", "Todas") { setCat("all") }; Chip(catSel == "none", "Sem categoria") { setCat("none") }; Chip(catSel == "fav", "❤ Favoritos") { setCat("fav") }
+                cats.forEach { c -> Chip(catSel == "c:${c.name}", c.name) { setCat("c:${c.name}") } }
+                if (lib.settings.showAdult) Chip(catSel == "nsfw", "NSFW") { setCat("nsfw") }
                 AssistChip({ newCat = true }, { Text("＋ Categoria") }) }
             if (catSel.startsWith("c:")) Row {
                 TextButton({ editCat = lib.categories.firstOrNull { it.name == catSel.drop(2) } }) { Text("✎ Editar \"${catSel.drop(2)}\"") }
@@ -131,8 +136,8 @@ import kotlin.math.roundToInt
             if (lib.settings.showAdult) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(nNsfw, { nNsfw = it }); Text("Categoria NSFW") } } },
         confirmButton = { TextButton({ st.addCategory(nName, nNsfw); nName = ""; nNsfw = false; newCat = false }) { Text("Criar") } },
         dismissButton = { TextButton({ newCat = false }) { Text("Cancelar") } })
-    editCat?.let { c -> EditCategoryDialog(st, c, { old, new -> if (catSel == "c:$old") catSel = "c:$new" }) { editCat = null } }
-    delCat?.let { n -> ConfirmDeleteCategory(st, n, { catSel = "all" }) { delCat = null } }
+    editCat?.let { c -> EditCategoryDialog(st, c, { old, new -> if (catSel == "c:$old") setCat("c:$new") }) { editCat = null } }
+    delCat?.let { n -> ConfirmDeleteCategory(st, n, { setCat("all") }) { delCat = null } }
 }
 
 /** Etiqueta que marca conteúdo +18 (aparece só com o +18 ligado). */
@@ -167,7 +172,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
 
 /** Bloco grande da biblioteca: imagem em destaque, toque para abrir. */
 @Composable fun LibCard(st: AppState, lib: Library, i: Item) {
-    val status = libStatus(lib, i)
+    val status = libStatus(lib, i); val copy = rememberAuthorCopy(st)
     Column(Modifier.clickable { st.viewing = i }) {
         Box {
             Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title,
@@ -175,7 +180,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
             if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart))
         }
         Text(i.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)
-        if (i.author.isNotBlank()) Text("✍ ${i.author}", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+        if (i.author.isNotBlank()) AuthorLine(i.author, copy, style = MaterialTheme.typography.labelSmall)
         if (lib.settings.showAdult && lib.isAdult(i)) NsfwTag()
         Text((if (i.localPath != null) "Baixado" else "Só online") + (if (i.categories.isEmpty()) "" else " · " + i.categories.joinToString()), maxLines = 1, style = MaterialTheme.typography.labelSmall)
         StatusLine(status)
@@ -193,14 +198,14 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun LibRow(st: AppState, lib: Library, i: Item) {
-    val status = libStatus(lib, i)
+    val status = libStatus(lib, i); val copy = rememberAuthorCopy(st)
     Column {
-        ListItem(
+        ListItem(colors = liClear(), 
             leadingContent = { Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
             headlineContent = { Text(i.title, maxLines = 2) },
             supportingContent = { Column {
                 if (i.hasNew()) NewRibbon()
-                if (i.author.isNotBlank()) Text("✍ ${i.author}", color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.labelMedium)
+                if (i.author.isNotBlank()) AuthorLine(i.author, copy)
                 if (lib.settings.showAdult && lib.isAdult(i)) NsfwTag()
                 Text((if (i.localPath != null) "Baixado" else "Só online") + " · " + i.categories.joinToString().ifBlank { "Sem categoria" }); StatusLine(status) } })
         FlowRow { TextButton({ st.viewing = i }) { Text("▶ Abrir") }
@@ -233,7 +238,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
 @Composable fun GroupRow(st: AppState, lib: Library, g: Group) {
     val gi = groupInfo(lib, g)
     val k = g.items.first().kind
-    ListItem(modifier = Modifier.clickable { st.groupKey = g.sKey },
+    ListItem(colors = liClear(), modifier = Modifier.clickable { st.groupKey = g.sKey },
         leadingContent = { StackedCover(coversOf(st, g.items), 1f, Modifier.size(64.dp)) },
         headlineContent = { Text("📚 " + g.base, maxLines = 2) },
         supportingContent = { Column {

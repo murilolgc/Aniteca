@@ -116,7 +116,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         if (have > 0) rq = rq.newBuilder().header("Range", "bytes=$have-").build()
         Net.http.newCall(rq).execute().use { r ->
             if (r.code == 416) { part.renameTo(out); return }   // o pedaço já era o arquivo inteiro
-            if (!r.isSuccessful) error("HTTP ${r.code}")
+            if (!r.isSuccessful) { if (r.code in setOf(401, 403, 408, 410, 429) || r.code >= 500) throw java.io.IOException("HTTP ${r.code}") else error("HTTP ${r.code}") }
             val body = r.body!!
             val resumed = have > 0 && r.code == 206
             val start = if (resumed) have else 0L

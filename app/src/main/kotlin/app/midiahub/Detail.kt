@@ -118,6 +118,7 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
             item {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(book.title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    if (book.author.isNotBlank()) AuthorLine(book.author, rememberAuthorCopy(st), style = MaterialTheme.typography.titleSmall)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(kindName(book.kind) + " • ${eps.size} $noun", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (newFrom >= 0 && eps.size > newFrom) NewRibbon()
@@ -206,7 +207,7 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item { Thumb(book.thumb, book.title, Modifier.width(200.dp).aspectRatio(0.7f).clip(RoundedCornerShape(8.dp))) }
                 item { Text(book.title, Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
-                if (book.author.isNotBlank()) item { Text(book.author, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (book.author.isNotBlank()) item { AuthorLine(book.author, rememberAuthorCopy(st), style = MaterialTheme.typography.titleSmall) }
                 item {
                     Button({ if (eps.isNotEmpty()) nextEp?.let { open(it) } else tab = 1 }, Modifier.fillMaxWidth(0.85f).height(50.dp), shape = RoundedCornerShape(28.dp)) {
                         Text("📖  " + (if (started) "Continuar" else "Ler"), fontWeight = FontWeight.Bold)

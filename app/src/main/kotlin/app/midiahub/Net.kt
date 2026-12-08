@@ -457,9 +457,14 @@ object Net {
     /** Uma versão do vídeo: endereço, altura (p) se o app souber, e se é lista HLS. */
     class VVar(val url: String, val height: Int?, val hls: Boolean)
 
-    private fun text(u: String, referer: String, cookie: String): String = try {
-        http.newCall(req(u, cookie, referer)).execute().use { if (it.isSuccessful) it.body?.string() ?: "" else "" }
-    } catch (e: Exception) { "" }
+    private fun text(u: String, referer: String, cookie: String): String {
+        repeat(2) { a ->
+            try { val t = http.newCall(req(u, cookie, referer)).execute().use { if (it.isSuccessful) it.body?.string() ?: "" else "" }; if (t.isNotBlank()) return t }
+            catch (e: Exception) { }
+            if (a == 0) Thread.sleep(800)
+        }
+        return ""
+    }
 
     /** Abre as listas HLS (.m3u8) e lê as qualidades; arquivos soltos pegam a altura do nome (ex.: ..._720p.mp4). */
     fun variants(urls: List<String>, referer: String, cookie: String): List<VVar> {
@@ -524,19 +529,46 @@ object Net {
             }
         }
         if (segs.isEmpty()) error("Não achei os pedaços do vídeo.")
-        try {
-            out.outputStream().use { o ->
-                segs.forEachIndexed { n, sg ->
-                    var data = http.newCall(req(sg.url, cookie, referer)).execute().use { r -> if (!r.isSuccessful) error("HTTP ${r.code}"); r.body!!.bytes() }
+        // pedaço baixado fica em ".part" com um marcador do quanto já foi: se cair, o próximo toque RETOMA daí (não recomeça do zero)
+        val part = File(out.path + ".part"); val mark = File(out.path + ".n")
+        var start = 0; var bytes = 0L
+        if (part.exists() && mark.exists()) {
+            val p = mark.readText().trim().split(","); start = p.getOrNull(0)?.toIntOrNull() ?: 0; bytes = p.getOrNull(1)?.toLongOrNull() ?: 0L
+            if (start !in 1..segs.size || bytes <= 0 || part.length() < bytes) { start = 0; bytes = 0 }
+        }
+        if (start == 0) { part.delete(); mark.delete() } else java.io.RandomAccessFile(part, "rw").use { it.setLength(bytes) }
+        fun fetch(sg: Seg): ByteArray {
+            var last: Exception? = null
+            repeat(3) { a ->
+                try {
+                    var data = http.newCall(req(sg.url, cookie, referer)).execute().use { r -> if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}"); r.body!!.bytes() }
                     if (sg.key != null) {
                         val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
                         c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(sg.key, "AES"), javax.crypto.spec.IvParameterSpec(sg.iv))
                         data = c.doFinal(data)
                     }
-                    o.write(data); onProgress((n + 1).toFloat() / segs.size)
+                    return data
+                } catch (e: java.io.IOException) { last = e; Thread.sleep(700L * (a + 1)) }
+            }
+            throw last ?: java.io.IOException("Falha ao baixar um pedaço do vídeo.")
+        }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            java.io.FileOutputStream(part, start > 0).use { o ->
+                var n = start
+                while (n < segs.size) {
+                    val futs = segs.subList(n, minOf(n + 4, segs.size)).map { sg -> pool.submit<ByteArray> { fetch(sg) } }
+                    for (f in futs) {
+                        val data = try { f.get() } catch (e: java.util.concurrent.ExecutionException) { throw (e.cause ?: e) }
+                        o.write(data); bytes += data.size; n++
+                        o.flush(); mark.writeText("$n,$bytes"); onProgress(n.toFloat() / segs.size)
+                    }
                 }
             }
-        } catch (e: Exception) { out.delete(); throw e }
+        } finally { pool.shutdownNow() }
+        if (out.exists()) out.delete()
+        if (!part.renameTo(out)) error("Não consegui gravar o arquivo baixado.")
+        mark.delete()
     }
 
     // ---------- novidades (episódios/páginas novos) ----------

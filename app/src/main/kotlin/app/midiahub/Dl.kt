@@ -72,7 +72,11 @@ object DownloadCenter {
                 gate.withPermit {
                     if (run.cancelled) throw DlCancelled()
                     backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "RUN", dlHeight = maxHeight) else it }) }
-                    path = backend.download(item, maxHeight) { f -> if (run.cancelled) throw DlCancelled(); progress[url] = f }
+                    var attempt = 0
+                    while (true) {   // queda de conexão: espera um pouco e tenta de novo, retomando de onde parou
+                        try { path = backend.download(item, maxHeight) { f -> if (run.cancelled) throw DlCancelled(); progress[url] = f }; break }
+                        catch (e: java.io.IOException) { if (run.cancelled || ++attempt > 4) throw e; delay(2500L * attempt) }
+                    }
                 }
             } catch (e: DlCancelled) {
             } catch (e: Exception) { failure = e.message ?: e.javaClass.simpleName }
@@ -87,7 +91,7 @@ object DownloadCenter {
             val cur = runs[url]
             if (run.cancelled && cur == null) backend.discardDownload(item)   // cancelou: nada fica ocupando espaço
             if (cur === run || cur == null) { runs.remove(url, run); mark(url, false); progress.remove(url) }
-            if (failure != null && !run.cancelled) warn(failure)
+            if (failure != null && !run.cancelled) warn(failure + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
         }
     }
 
@@ -113,6 +117,7 @@ object DownloadCenter {
 /** Serviço em primeiro plano: mantém o app vivo enquanto há download e mostra o andamento na notificação. */
 class DownloadService : Service() {
     private var job: Job? = null
+    private var wl: android.os.PowerManager.WakeLock? = null
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -120,6 +125,8 @@ class DownloadService : Service() {
         if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CH, "Downloads", NotificationManager.IMPORTANCE_LOW))
         val first = build(0, DownloadCenter.running.size.coerceAtLeast(1))
         if (Build.VERSION.SDK_INT >= 29) startForeground(NID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NID, first)
+        if (wl == null) wl = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "aniteca:download").apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
         job?.cancel()
         job = CoroutineScope(Dispatchers.Main).launch {
             var idle = 0
@@ -140,7 +147,7 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onDestroy() { job?.cancel(); super.onDestroy() }
+    override fun onDestroy() { job?.cancel(); wl?.let { if (it.isHeld) it.release() }; wl = null; super.onDestroy() }
 
     private fun build(pct: Int, n: Int): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

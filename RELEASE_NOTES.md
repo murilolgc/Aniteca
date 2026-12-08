@@ -1,4 +1,5 @@
-Aniteca 0.10.1
+Aniteca 0.11.1
 
-- Corrigido: sites de anime (como animesonlinecc.to) eram lidos como quadrinho. Agora abrem como vídeo.
-- Nuvem: o teste confere também as tabelas de apelidos e ideias, e Ajustes → Conta e nuvem ganhou o botão "Copiar SQL da nuvem" (cole no SQL Editor do Supabase e clique em Run).
+- Downloads mais firmes: tentam de novo sozinhos se a conexão cair e o vídeo HLS retoma de onde parou.
+- Baixa 4 pedaços do vídeo ao mesmo tempo e continua com a tela apagada.
+- A mensagem de erro diz em que % o download parou.

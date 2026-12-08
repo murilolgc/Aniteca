@@ -28,15 +28,16 @@ import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------- aparência
 
-/** Duas aparências: TOMATO (nova: escuro, vermelho tomate, cantos arredondados, no estilo Tomato/Crunchyroll) e ORIGINAL (a de antes). */
+/** Duas aparências: TOMATO (nova: escuro, laranja Claude, cantos arredondados, no estilo Tomato/Crunchyroll) e ORIGINAL (a de antes). */
 @Composable fun AppTheme(theme: String, content: @Composable () -> Unit) {
     if (theme == "ORIGINAL") MaterialTheme(colorScheme = darkColorScheme(), content = content)
     else MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = Color(0xFFE5392F), onPrimary = Color.White,
-            primaryContainer = Color(0xFF5A1511), onPrimaryContainer = Color(0xFFFFDAD6),
-            secondary = Color(0xFFFF8A65), onSecondary = Color.Black,
-            tertiary = Color(0xFFFFB74D), onTertiary = Color.Black,
+            primary = Color(0xFFD97757), onPrimary = Color.White,
+            primaryContainer = Color(0xFF5C2E1E), onPrimaryContainer = Color(0xFFFFDBCB),
+            secondary = Color(0xFFF0A07C), onSecondary = Color.Black,
+            secondaryContainer = Color(0xFF4A2C1E), onSecondaryContainer = Color(0xFFFFDBCB),
+            tertiary = Color(0xFFF2B48A), onTertiary = Color.Black,
             background = Color(0xFF111111), onBackground = Color(0xFFF2F2F2),
             surface = Color(0xFF111111), onSurface = Color(0xFFF2F2F2),
             surfaceVariant = Color(0xFF262626), onSurfaceVariant = Color(0xFFBDBDBD),
@@ -50,12 +51,14 @@ import kotlinx.coroutines.delay
 @Composable fun SectionTitle(text: String, sub: String? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (!author.isNullOrBlank()) AuthorLine(author, onAuthor, style = MaterialTheme.typography.labelSmall)
         if (!sub.isNullOrBlank()) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
     }
 }
 
 /** Cartaz: capa arredondada, faixa opcional no canto ("Novo"), barra de progresso opcional e título embaixo. */
-@Composable fun PosterCard(model: Any?, title: String, sub: String?, width: Dp, ribbon: String? = null, frac: Float? = null, action: (@Composable () -> Unit)? = null, onClick: () -> Unit) {
+@Composable fun PosterCard(model: Any?, title: String, sub: String?, width: Dp, ribbon: String? = null, frac: Float? = null, action: (@Composable () -> Unit)? = null,
+    author: String? = null, onAuthor: (String) -> Unit = {}, onClick: () -> Unit) {
     Column(Modifier.width(width).clickable(onClick = onClick)) {
         Box {
             Thumb(model, title, Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(12.dp)))
@@ -114,7 +117,8 @@ fun centralCards(st: AppState, lib: Library, s: Source, hits: List<Hit>): List<C
 /** Cartaz da Central com o botão de adicionar (série/anime se veio de um episódio; biblioteca nos outros casos). */
 @Composable fun CentralPoster(st: AppState, lib: Library, c: CentralCard) {
     val inLib = c.inLib ?: lib.items.firstOrNull { it.pageUrl == c.hit.pageUrl }
-    PosterCard(c.hit.thumb, c.hit.title, c.hit.author, 130.dp, action = {
+    val copy = rememberAuthorCopy(st)
+    PosterCard(c.hit.thumb, c.hit.title, null, 130.dp, author = c.hit.author, onAuthor = copy, action = {
         if (inLib != null) Text("✓ Na biblioteca", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         else AddBar(if (c.series && effKind(c.source, c.hit) == Kind.VIDEO) "＋ Série/Anime" else "＋ Biblioteca") {
             st.picker = PickerReq(emptyList()) { cats -> st.saveHit(c.source, c.hit, cats) }
