@@ -2,6 +2,8 @@ package app.midiahub
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import coil3.request.ImageRequest
 import coil3.request.transformations
 import coil3.transform.Transformation
@@ -82,7 +84,17 @@ class PageEnhance(private val level: String, private val targetW: Int) : Transfo
         val out = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
         out.setPixels(px, 0, cw, 0, 0, cw, ch)
         if (cur !== src) cur.recycle()
+        if (f > 1f) mark(out, "Aprimorada de ${min(w, h)}p para ${min(cw, ch)}p")   // só quando a resolução mudou de verdade
         return out
+    }
+
+    /** Marca d'água bem pequena no canto inferior direito. O "p" é o lado menor da página (como em 720p). */
+    private fun mark(bmp: Bitmap, text: String) {
+        val ts = (bmp.width * 0.022f).coerceIn(13f, 38f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = ts; color = 0xCCFFFFFF.toInt(); textAlign = Paint.Align.RIGHT
+            setShadowLayer(ts * 0.14f, 0f, 0f, 0xFF000000.toInt()) }
+        Canvas(bmp).drawText(text, bmp.width - ts * 0.6f, bmp.height - ts * 0.6f, paint)
     }
 
     /** Desfoque de caixa (raio r) com janela deslizante, nas duas direções. */

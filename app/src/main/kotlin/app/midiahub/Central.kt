@@ -29,8 +29,25 @@ import kotlinx.coroutines.delay
 // ---------------------------------------------------------------- aparência
 
 /** Duas aparências: TOMATO (nova: escuro, laranja Claude, cantos arredondados, no estilo Tomato/Crunchyroll) e ORIGINAL (a de antes). */
+/** Verdadeiro no tema "Aniteca" (visual parecido com o do Aniyomi): as telas escolhem o desenho dos cartões por isso. */
+val LocalAniyomi = staticCompositionLocalOf { false }
+
 @Composable fun AppTheme(theme: String, content: @Composable () -> Unit) {
-    if (theme == "ORIGINAL") MaterialTheme(colorScheme = darkColorScheme(), content = content)
+    if (theme == "ORIGINAL") MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFFAAC7FF), onPrimary = Color(0xFF0A305F),
+            primaryContainer = Color(0xFF284777), onPrimaryContainer = Color(0xFFD6E3FF),
+            secondary = Color(0xFFBEC6DC), onSecondary = Color(0xFF283141),
+            secondaryContainer = Color(0xFF3E4759), onSecondaryContainer = Color(0xFFDAE2F9),
+            tertiary = Color(0xFFDDBCE0), onTertiary = Color(0xFF3F2844),
+            background = Color(0xFF111318), onBackground = Color(0xFFE2E2E9),
+            surface = Color(0xFF111318), onSurface = Color(0xFFE2E2E9),
+            surfaceVariant = Color(0xFF44474E), onSurfaceVariant = Color(0xFFC4C6D0),
+            surfaceContainer = Color(0xFF1D2024), surfaceContainerHigh = Color(0xFF282A2F), surfaceContainerHighest = Color(0xFF33353A),
+            surfaceContainerLow = Color(0xFF191C20), surfaceContainerLowest = Color(0xFF0C0E13),
+            outline = Color(0xFF8E9099), outlineVariant = Color(0xFF44474E)),
+        shapes = Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp))
+    ) { CompositionLocalProvider(LocalAniyomi provides true) { content() } }
     else MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Color(0xFFD97757), onPrimary = Color.White,
@@ -187,6 +204,13 @@ fun continueList(lib: Library): List<ContinueEntry> {
     val fresh = lib.items.filter { lib.visible(it) && it.hasNew() }
     val srcs = lib.sources.filter { lib.settings.showAdult || !it.adult }
     val recs = st.recs.filter { g -> srcs.any { it.baseUrl == g.source.baseUrl } }
+    // imagens: as que você já guardou (mais recentes primeiro) e as novas das fontes
+    val myImages = lib.items.filter { it.kind == Kind.IMAGE && lib.visible(it) }.sortedByDescending { maxOf(it.addedMs, it.updatedMs) }.take(20)
+    val myUrls = myImages.map { it.pageUrl }.toSet()
+    val feedImages = srcs.flatMap { s -> st.feeds[s.baseUrl].orEmpty().filter { (lib.settings.showAdult || !it.adult) && effKind(s, it) == Kind.IMAGE && it.pageUrl !in myUrls }.map { h ->
+        val li = lib.items.firstOrNull { it.pageUrl == h.pageUrl }
+        CentralCard(h, s, false, li, li ?: Item(h.pageUrl, s.baseUrl, h.title, h.thumb, Kind.IMAGE, s.adult || h.adult, author = h.author ?: "")) } }
+        .distinctBy { it.hit.pageUrl }.take(30)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,6 +237,15 @@ fun continueList(lib: Library): List<ContinueEntry> {
                     val x = fresh[idx]
                     val n = x.liveCount - x.baseCount
                     PosterCard(x.thumb, x.title, "+$n " + (if (x.kind == Kind.VIDEO) "episódio(s)" else "capítulo(s)/página(s)"), 140.dp, "Novo") { st.viewing = x }
+                }
+            }
+        }
+        if (myImages.isNotEmpty() || feedImages.isNotEmpty()) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionTitle("🖼 Imagens", "Da sua biblioteca e das novidades das fontes de imagem")
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(myImages, key = { "myimg|" + it.pageUrl }) { x -> PosterCard(x.thumb, x.title, null, 130.dp, null, null, null, x.author.ifBlank { null }) { st.viewing = x } }
+                    items(feedImages, key = { "feedimg|" + it.hit.pageUrl }) { c -> CentralPoster(st, lib, c) }
                 }
             }
         }

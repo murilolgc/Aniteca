@@ -123,8 +123,9 @@ import kotlin.math.roundToInt
             }
         }
     }
-    if (grid) LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val aniy = LocalAniyomi.current
+    if (grid) LazyVerticalGrid(GridCells.Adaptive(if (aniy) 110.dp else 150.dp), Modifier.fillMaxSize(),
+        horizontalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) { header() }
         gridItems(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(st, lib, e.item); is Group -> GroupCard(st, lib, e) } }
     } else LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -171,7 +172,45 @@ fun doneEntry(st: AppState, i: Item, status: Status?): Pair<String, () -> Unit> 
 private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3).map { i -> i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb }
 
 /** Bloco grande da biblioteca: imagem em destaque, toque para abrir. */
+/** Etiqueta pequena no canto da capa (estilo Aniyomi). */
+@Composable fun CoverBadge(text: String, bg: Color, fg: Color) =
+    Text(text, Modifier.background(bg, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp), color = fg, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+
+/** Título sobre a capa, com degradê escuro embaixo (estilo Aniyomi). */
+@Composable fun BoxScope.CoverTitle(text: String) =
+    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xDD000000))))
+        .padding(start = 6.dp, end = 6.dp, top = 28.dp, bottom = 6.dp)) {
+        Text(text, maxLines = 2, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) }
+
+/** Cartão da biblioteca no tema "Aniteca": capa vertical com título sobre a imagem e etiquetas; as funções (baixar, menu, progresso) ficam numa linha fina embaixo. */
+@Composable fun AniyomiLibCard(st: AppState, lib: Library, i: Item) {
+    val status = libStatus(lib, i)
+    Column {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.IMAGE) 1f else 2 / 3f).clip(RoundedCornerShape(6.dp)).clickable { st.viewing = i }) {
+            Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title, Modifier.fillMaxSize())
+            CoverTitle(i.title)
+            Row(Modifier.align(Alignment.TopStart).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (i.hasNew()) CoverBadge("Novo", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+                if (i.localPath != null) CoverBadge("Baixado", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary)
+            }
+            if (lib.settings.showAdult && lib.isAdult(i)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { NsfwTag() }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { StatusLine(status) }
+            DownloadButton(st, i)
+            ItemMenu(listOf(
+                doneEntry(st, i, status),
+                "✎ Editar" to { st.editing = i },
+                "📁 Categorias" to { st.picker = PickerReq(i.categories) { c -> st.setCategories(i, c) } },
+                (if (i.adult) "Tirar da área restrita" else "Mover para área restrita") to { st.toggleItemAdult(i) },
+                "✖ Remover da biblioteca" to { st.removeItem(i) }))
+        }
+    }
+}
+
 @Composable fun LibCard(st: AppState, lib: Library, i: Item) {
+    if (LocalAniyomi.current) { AniyomiLibCard(st, lib, i); return }
     val status = libStatus(lib, i); val copy = rememberAuthorCopy(st)
     Column(Modifier.clickable { st.viewing = i }) {
         Box {
@@ -223,6 +262,21 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
 @Composable fun GroupCard(st: AppState, lib: Library, g: Group) {
     val gi = groupInfo(lib, g)
     val k = g.items.first().kind
+    if (LocalAniyomi.current) {
+        Column(Modifier.clickable { st.groupKey = g.sKey }) {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
+                StackedCover(coversOf(st, g.items), 2 / 3f)
+                CoverTitle("📚 " + g.base)
+                Row(Modifier.align(Alignment.TopStart).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (g.items.any { it.hasNew() }) CoverBadge("Novo", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
+                    CoverBadge("${g.items.size}", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+            StatusLine(gi.status)
+            gi.next?.let { Text("Continuar: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1) }
+        }
+        return
+    }
     Column(Modifier.clickable { st.groupKey = g.sKey }) {
         Box {
             StackedCover(coversOf(st, g.items), if (k == Kind.VIDEO) 16 / 9f else 0.72f)

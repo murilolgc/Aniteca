@@ -4,6 +4,13 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.12.0",
+        added = listOf("Redes sociais: o detector agora lê links do Reddit (sub, usuário, busca ou post), do X (post) e do TikTok (vídeo ou perfil) e mostra as imagens, vídeos e galerias deles",
+            "Central: nova seção \"Imagens\" com as imagens da biblioteca e as novidades das fontes de imagem",
+            "Páginas ampliadas pela melhoria de qualidade ganham uma marca d'água pequena no canto inferior direito (\"Aprimorada de 540p para 1080p\")",
+            "Tema \"Aniteca\": biblioteca em capas com título sobre a imagem e etiquetas, e cores sóbrias parecidas com as do Aniyomi"),
+        changed = listOf("Os temas agora se chamam \"Aniteca Neo\" (o laranja) e \"Aniteca\" (o estilo Aniyomi)", "Pesquisa: a barra ocupa quase toda a largura; o botão de tag foi para a fileira de filtros (\"Buscar por tag\")"),
+        removed = emptyList()),
     Version("0.11.3",
         added = listOf("Depois de instalar uma atualização, o app abre sozinho (se o Android bloquear, aparece a notificação \"Aniteca atualizado\" para abrir com um toque)"),
         changed = listOf("Corrigido: o app continuava oferecendo a atualização que já estava instalada. Agora ele lê a versão instalada do próprio APK", "Os APKs de atualização já usados são apagados ao abrir o app"),

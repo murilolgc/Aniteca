@@ -28,7 +28,7 @@ object Net {
         http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
 
     /** Link vivo? Erro de conexão, 404/410/5xx ou redirecionamento para outro domínio = aviso de link obsoleto. */
-    fun check(url: String, cookie: String): Health = try {
+    fun check(url: String, cookie: String): Health = if (Social.handles(url)) Health.Ok else try {
         http.newCall(req(url, cookie)).execute().use { r ->
             val h0 = url.toHttpUrl().host.removePrefix("www."); val h1 = r.request.url.host.removePrefix("www.")
             when {
@@ -79,7 +79,7 @@ object Net {
         return out.toList()
     }
 
-    fun discoverSearch(base: String, cookie: String): String? = try { discoverSearchTemplates(base, cookie).firstOrNull() } catch (e: Exception) { null }
+    fun discoverSearch(base: String, cookie: String): String? = try { if (Social.handles(base)) Social.searchTemplate(base) else discoverSearchTemplates(base, cookie).firstOrNull() } catch (e: Exception) { null }
 
     /**
      * Pesquisa usando a busca do site. Se o modelo guardado não devolver nada parecido com o que você digitou,
@@ -233,6 +233,7 @@ object Net {
     }
 
     fun page(url: String, cookie: String): PageResult {
+        Social.page(url)?.let { return it }   // Reddit, X e TikTok têm leitor próprio
         val d = html(url, cookie)
         return PageResult(cards(d), nextPage(d, d.location().ifBlank { url }))
     }
@@ -249,7 +250,7 @@ object Net {
         return null
     }
     private fun finish(url: String, p: PageResult, cookie: String): PageResult =
-        if (p.next == null && p.hits.isNotEmpty()) p.copy(next = guessNext(url, p.hits, cookie)) else p
+        if (Social.handles(url)) p else if (p.next == null && p.hits.isNotEmpty()) p.copy(next = guessNext(url, p.hits, cookie)) else p
     fun pageG(url: String, cookie: String): PageResult = finish(url, page(url, cookie), cookie)
 
     fun search(template: String, q: String, cookie: String): PageResult = pageG(template.replace("{q}", URLEncoder.encode(q, "UTF-8")), cookie)
@@ -436,6 +437,7 @@ object Net {
 
     /** Entra no link do vídeo e acha o arquivo; se o vídeo estiver num player embutido (iframe), entra nele também. */
     fun resolveVideos(pageUrl: String, cookie: String): List<String> {
+        Social.videos(pageUrl)?.let { return it }
         val seen = HashSet<String>()
         fun scan(url: String, ref: String, depth: Int): List<String> {
             if (depth > 2 || !seen.add(url)) return emptyList()
@@ -628,10 +630,11 @@ object Net {
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
     fun resolvePages(pageUrl: String, cookie: String): List<String> =
-        pagesFrom(html(pageUrl, cookie), pageUrl).also { l -> l.forEach { noteRef(it, pageUrl) } }
+        Social.images(pageUrl) ?: pagesFrom(html(pageUrl, cookie), pageUrl).also { l -> l.forEach { noteRef(it, pageUrl) } }
 
     /** Página de imagem: a(s) imagem(ns) principal(is). Galeria com várias imagens vira lista; senão, só a melhor (original, imagem grande ou og:image). */
     fun resolveImages(pageUrl: String, cookie: String): List<String> {
+        Social.images(pageUrl)?.let { return it }
         val d = html(pageUrl, cookie)
         val gallery = pagesFrom(d, pageUrl)
         val out = if (gallery.size >= 2) gallery else listOfNotNull(bestImage(d, pageUrl) ?: gallery.firstOrNull())

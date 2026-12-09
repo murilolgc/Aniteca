@@ -1,5 +1,7 @@
-Aniteca 0.11.3
+Aniteca 0.12.0
 
-- Corrigido: o app continuava oferecendo a atualização que já estava instalada (agora lê a versão do próprio APK).
-- Depois de instalar uma atualização, o app abre sozinho; se o Android bloquear, aparece a notificação "Aniteca atualizado" para abrir com um toque.
-- Os APKs de atualização já usados são apagados ao abrir o app.
+- Redes sociais: leitura de links do Reddit (sub, usuário, busca, post), X (post) e TikTok (vídeo, perfil), com as imagens, vídeos e galerias.
+- Central: seção "Imagens".
+- Marca d'água pequena nas páginas ampliadas ("Aprimorada de 540p para 1080p").
+- Temas: "Aniteca Neo" (laranja) e "Aniteca" (visual estilo Aniyomi na biblioteca).
+- Pesquisa: barra maior; tag virou filtro na fileira de chips.

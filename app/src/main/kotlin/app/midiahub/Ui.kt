@@ -367,7 +367,7 @@ private fun DrawScope.drawPhoneIcon() {
             else item { MenuRow("💡", "Pedidos", "enviar ideia ao admin") { sec = "requests" } }
             item { MenuRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
             item { MenuRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
-            item { MenuRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Original" else "Laranja (novo)") { sec = "theme" } }
+            item { MenuRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Aniteca" else "Aniteca Neo") { sec = "theme" } }
             item { MenuRow("🔗", "Fontes", "${lib.sources.count { lib.settings.showAdult || !it.adult }} cadastrada(s)") { sec = "sources" } }
             item { MenuRow("☁", "Conta e nuvem", if (st.session) "Conectado: ${st.backend.email() ?: ""}" else "Sem conta") { sec = "account" } }
             item { MenuRow("🔒", "Privacidade", "Ocultação e detecção") { sec = "adult" } }

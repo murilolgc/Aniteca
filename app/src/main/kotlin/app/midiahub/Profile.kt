@@ -202,8 +202,8 @@ suspend fun saveAvatarPhoto(ctx: android.content.Context, uri: android.net.Uri):
 }
 
 @Composable fun AppearanceSection(st: AppState, lib: Library) {
-    val opts = listOf("TOMATO" to ("Laranja (novo)" to "Escuro com laranja Claude, capas grandes e cantos arredondados."),
-        "ORIGINAL" to ("Original" to "O visual de antes."))
+    val opts = listOf("TOMATO" to ("Aniteca Neo" to "Escuro com laranja Claude, capas grandes e cantos arredondados."),
+        "ORIGINAL" to ("Aniteca" to "Visual parecido com o do Aniyomi: biblioteca em capas com título sobre a imagem, barra inferior e cores sóbrias."))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Aparência do app", style = MaterialTheme.typography.titleMedium)
         opts.forEach { (k, v) ->

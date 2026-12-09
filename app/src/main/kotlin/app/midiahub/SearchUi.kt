@@ -132,6 +132,7 @@ import kotlin.math.roundToInt
                 Row(Modifier.horizontalScroll(kindScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Chip(kind == null, "Tudo") { kind = null }; Chip(kind == Kind.VIDEO, "Vídeos") { kind = Kind.VIDEO }
                     Chip(kind == Kind.COMIC, "Quadrinhos") { kind = Kind.COMIC }; Chip(kind == Kind.IMAGE, "Imagens") { kind = Kind.IMAGE }
+                    FilterChip(tagMode, { tagMode = !tagMode }, { Text("🏷 Buscar por tag") })
                     AssistChip({ showCats = !showCats }, { Text(if (showCats) "📂 Esconder" else "📂 Categorias" + (if (st.catMatches.isNotEmpty()) " (${st.catMatches.size})" else "")) })
                     AssistChip({ st.setFilterByName(!lib.settings.filterByName) }, { Text(if (lib.settings.filterByName) "🎯 Só nomes parecidos" else "🎯 Tudo do site") })
                     AssistChip({ st.setSearchAuthor(!lib.settings.searchAuthor) }, { Text(if (lib.settings.searchAuthor) "👤 Autor: buscando" else "👤 Autor: não") })
@@ -165,8 +166,7 @@ import kotlin.math.roundToInt
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AutoCompleteField(q, { q = it }, if (tagMode) emptyList() else suggPool, Modifier.weight(1f),
                     label = { Text(if (tagMode) "Tag (ex.: Ação)" else "Nome, autor ou categoria") }, onSearch = { go() })
-                FilterChip(tagMode, { tagMode = !tagMode }, { Text("🏷 Tag") }, Modifier.padding(horizontal = 4.dp))
-                Button({ go() }, enabled = !st.busy) { Text("🔎") }
+                Button({ go() }, Modifier.padding(start = 6.dp), enabled = !st.busy) { Text("🔎") }
             }
             if (st.busy || st.loadingMore) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
