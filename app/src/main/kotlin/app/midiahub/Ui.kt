@@ -75,6 +75,7 @@ import kotlinx.coroutines.launch
     LaunchedEffect(st.toast) { if (st.toast != null) { delay(3500); st.toast = null } }
     LaunchedEffect(Unit) { st.startup() }
     LaunchedEffect(lib.settings.guardStrict) { NsfwGuard.strict = lib.settings.guardStrict }
+    LaunchedEffect(lib.settings.pageEnhance) { Enhance.level = lib.settings.pageEnhance }
     LaunchedEffect(lib.settings.showAdult) { val v = st.viewing; if (v != null && !lib.settings.showAdult && lib.isAdult(v)) st.viewing = null }
     AppTheme(lib.settings.theme) {
         Surface(Modifier.fillMaxSize()) {
@@ -851,8 +852,11 @@ private fun DrawScope.drawPhoneIcon() {
                 } while (e.changes.any { it.pressed })
             }
         }) {
-        AsyncImage(model, null,
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val req = remember(model, Enhance.level) { Enhance.pageRequest(ctx, model) }   // resolução real + ampliação/nitidez das páginas fracas
+        AsyncImage(req, null,
             (if (fit) Modifier.fillMaxSize() else Modifier.fillMaxWidth()).graphicsLayer { scaleX = z; scaleY = z; translationX = off.x; translationY = off.y },
-            contentScale = if (fit) ContentScale.Fit else ContentScale.FillWidth)
+            contentScale = if (fit) ContentScale.Fit else ContentScale.FillWidth,
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
     }
 }

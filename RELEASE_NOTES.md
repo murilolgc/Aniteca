@@ -1,5 +1,5 @@
-Aniteca 0.11.1
+Aniteca 0.11.2
 
-- Downloads mais firmes: tentam de novo sozinhos se a conexão cair e o vídeo HLS retoma de onde parou.
-- Baixa 4 pedaços do vídeo ao mesmo tempo e continua com a tela apagada.
-- A mensagem de erro diz em que % o download parou.
+- Qualidade das páginas dos quadrinhos: páginas de baixa resolução são ampliadas e ficam mais nítidas no leitor (Ajustes → Aparência: Desligada, Automática ou Forte).
+- As páginas abrem na resolução real, então o zoom mostra mais detalhe.
+- Publicação pelo GitHub: a conferência da chave de assinatura aponta o erro exato.

@@ -213,5 +213,16 @@ suspend fun saveAvatarPhoto(ctx: android.content.Context, uri: android.net.Uri):
             }
         }
         Text(if (st.session) "A escolha fica salva na sua conta e vale em qualquer aparelho." else "Sem conta: a escolha fica só neste aparelho.", style = MaterialTheme.typography.labelMedium)
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+        Text("Qualidade das páginas dos quadrinhos", style = MaterialTheme.typography.titleMedium)
+        listOf("OFF" to ("Desligada" to "Mostra a página como veio do site."),
+            "AUTO" to ("Automática (recomendada)" to "Páginas de baixa resolução são ampliadas e ganham nitidez; as boas ficam como estão."),
+            "STRONG" to ("Forte" to "Amplia mais e afina o traço em todas as páginas. Pode demorar um pouco mais para abrir.")).forEach { (k, v) ->
+            Row(Modifier.fillMaxWidth().clickable { st.setPageEnhance(k) }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                RadioButton(lib.settings.pageEnhance == k, { st.setPageEnhance(k) })
+                Column { Text(v.first); Text(v.second, style = MaterialTheme.typography.labelSmall) }
+            }
+        }
+        Text("Esta opção fica só neste aparelho. Vale ao abrir uma página de novo.", style = MaterialTheme.typography.labelMedium)
     }
 }

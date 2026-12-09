@@ -4,6 +4,10 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.11.2",
+        added = listOf("Ajustes → Aparência → Qualidade das páginas dos quadrinhos (Desligada, Automática ou Forte): páginas de baixa resolução são ampliadas e ganham nitidez no leitor"),
+        changed = listOf("As páginas agora abrem na resolução real (antes eram encolhidas para o tamanho da tela), então o zoom mostra mais detalhe", "Publicação no GitHub: a conferência da chave de assinatura diz exatamente o que está errado (base64, senha ou apelido)"),
+        removed = emptyList()),
     Version("0.11.1",
         added = listOf("Download de vídeo HLS retoma de onde parou (antes recomeçava do zero) e baixa 4 pedaços ao mesmo tempo",
             "Se a conexão cair, o app tenta de novo sozinho (até 4 vezes) antes de marcar como interrompido, e diz em que % parou"),

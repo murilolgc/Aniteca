@@ -44,6 +44,7 @@ fun Item.hasNew() = baseCount > 0 && liveCount > baseCount
     val theme: String = "TOMATO", val themeMs: Long = 0,
     val libraryType: Int = 0,
     val libraryCat: String = "all", val searchHistory: List<String> = emptyList(),   // biblioteca abre na última categoria; pesquisas recentes alimentam o completar (só no aparelho)
+    val pageEnhance: String = "AUTO",   // qualidade das páginas dos quadrinhos: OFF, AUTO ou STRONG (só no aparelho)
     val avatarEmoji: String = "", val avatarColor: Long = 0, val avatarVer: Long = 0)   // ícone de perfil: emoji (vazio = inicial do nome), cor (0 = padrão) e foto (versão > 0 = tem foto); só no aparelho   // última aba da biblioteca: 0 vídeos, 1 quadrinhos, 2 imagens (volta nela ao reabrir)   // aparência: TOMATO (nova) ou ORIGINAL; salva na conta  // biblioteca: agrupar semelhantes/continuações (mini IA de nome e capa)   // filtro da biblioteca: ALL (todos), DL (só baixados), NOT (só não baixados)
 @Serializable data class Library(
     val sources: List<Source> = emptyList(), val items: List<Item> = emptyList(),

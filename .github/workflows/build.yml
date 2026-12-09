@@ -19,9 +19,34 @@ jobs:
         run: |
           V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           if [ "v$V" != "${{ github.ref_name }}" ]; then echo "A tag ${{ github.ref_name }} é diferente do versionName $V em app/build.gradle.kts"; exit 1; fi
-      - name: Preparar a chave de assinatura (Aniteca)
+      - name: Exigir a chave nas versões (tag)
+        if: startsWith(github.ref, 'refs/tags/v') && env.KEYSTORE_B64 == ''
+        run: |
+          echo "::error::O segredo KEYSTORE_BASE64 não existe ou está vazio. Sem ele o APK sairia com a chave de teste e não atualizaria o app já instalado."
+          exit 1
+      - name: Preparar a chave de assinatura
         if: env.KEYSTORE_B64 != ''
-        run: echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/aniteca.jks"
+        env:
+          STORE_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          echo "Tamanho do segredo KEYSTORE_BASE64: ${#KEYSTORE_B64} caracteres (um keystore normal tem de 2.500 a 6.000)"
+          # limpa o que costuma estragar o base64: cabeçalhos do certutil (-----BEGIN...), espaços, quebras de linha e aspas
+          printf '%s' "$KEYSTORE_B64" | grep -v -e '-----' | tr -d ' \r\n\t"' > "$RUNNER_TEMP/k.b64" || true
+          if ! base64 -d "$RUNNER_TEMP/k.b64" > "$RUNNER_TEMP/aniteca.jks" 2>/dev/null; then
+            echo "::error::O segredo KEYSTORE_BASE64 não é um base64 válido (provavelmente foi colado o arquivo .jks em vez do texto base64, ou o texto veio cortado). Gere de novo o texto base64 do .jks e salve o segredo outra vez."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/aniteca.jks" -storepass "$STORE_PASS" > "$RUNNER_TEMP/ks.txt" 2>&1; then
+            echo "::error::O base64 foi lido, mas o keytool não abriu o keystore: KEYSTORE_PASSWORD (senha do keystore) está errada, ou o arquivo não é um keystore."
+            exit 1
+          fi
+          if ! keytool -list -keystore "$RUNNER_TEMP/aniteca.jks" -storepass "$STORE_PASS" -alias "$ALIAS" > /dev/null 2>&1; then
+            echo "::error::O keystore abriu, mas não existe a chave com o apelido (alias) de KEY_ALIAS. Apelidos que existem no arquivo:"
+            grep -i "PrivateKeyEntry\|trustedCertEntry" "$RUNNER_TEMP/ks.txt" || cat "$RUNNER_TEMP/ks.txt"
+            exit 1
+          fi
+          echo "Chave de assinatura conferida: keystore abriu e o alias existe."
       - name: Compilar o APK assinado
         run: gradle :app:assembleRelease --no-daemon
         env:

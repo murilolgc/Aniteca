@@ -686,6 +686,8 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
     /** Aparência: TOMATO (nova) ou ORIGINAL. Vai para a nuvem junto com a conta. */
     fun setTheme(v: String) = mutate { l -> l.copy(settings = l.settings.copy(theme = v, themeMs = backend.nowMs())) }
+    /** Qualidade das páginas dos quadrinhos: OFF, AUTO ou STRONG. Fica só neste aparelho. */
+    fun setPageEnhance(v: String) = mutate { l -> l.copy(settings = l.settings.copy(pageEnhance = v)) }
 
     /** Pesquisa só por TAG: acha, em cada fonte, a tag com esse nome (as do menu do site e as que o app já viu nos itens) e lista o que tem nela. */
     fun searchTag(q: String, only: Set<String>) {
