@@ -51,7 +51,6 @@ import kotlinx.coroutines.delay
 @Composable fun SectionTitle(text: String, sub: String? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
-        if (!author.isNullOrBlank()) AuthorLine(author, onAuthor, style = MaterialTheme.typography.labelSmall)
         if (!sub.isNullOrBlank()) Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
     }
 }
@@ -68,6 +67,7 @@ import kotlinx.coroutines.delay
             if (frac != null) LinearProgressIndicator(progress = { frac }, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp))
         }
         Text(title, Modifier.padding(top = 6.dp), maxLines = 2, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+        if (!author.isNullOrBlank()) AuthorLine(author, onAuthor, style = MaterialTheme.typography.labelSmall)
         if (!sub.isNullOrBlank()) Text(sub, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         action?.invoke()
     }
