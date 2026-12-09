@@ -1,5 +1,5 @@
-Aniteca 0.11.2
+Aniteca 0.11.3
 
-- Qualidade das páginas dos quadrinhos: páginas de baixa resolução são ampliadas e ficam mais nítidas no leitor (Ajustes → Aparência: Desligada, Automática ou Forte).
-- As páginas abrem na resolução real, então o zoom mostra mais detalhe.
-- Publicação pelo GitHub: a conferência da chave de assinatura aponta o erro exato.
+- Corrigido: o app continuava oferecendo a atualização que já estava instalada (agora lê a versão do próprio APK).
+- Depois de instalar uma atualização, o app abre sozinho; se o Android bloquear, aparece a notificação "Aniteca atualizado" para abrir com um toque.
+- Os APKs de atualização já usados são apagados ao abrir o app.

@@ -4,6 +4,10 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.11.3",
+        added = listOf("Depois de instalar uma atualização, o app abre sozinho (se o Android bloquear, aparece a notificação \"Aniteca atualizado\" para abrir com um toque)"),
+        changed = listOf("Corrigido: o app continuava oferecendo a atualização que já estava instalada. Agora ele lê a versão instalada do próprio APK", "Os APKs de atualização já usados são apagados ao abrir o app"),
+        removed = emptyList()),
     Version("0.11.2",
         added = listOf("Ajustes → Aparência → Qualidade das páginas dos quadrinhos (Desligada, Automática ou Forte): páginas de baixa resolução são ampliadas e ganham nitidez no leitor"),
         changed = listOf("As páginas agora abrem na resolução real (antes eram encolhidas para o tamanho da tela), então o zoom mostra mais detalhe", "Publicação no GitHub: a conferência da chave de assinatura diz exatamente o que está errado (base64, senha ou apelido)"),
