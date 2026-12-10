@@ -242,12 +242,13 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         val up = File(dir, "updates").apply { mkdirs() }
         up.listFiles()?.forEach { it.delete() }                       // apaga APKs de atualizações antigas
         val out = File(up, "Aniteca-${info.version}.apk"); val part = File(up, "Aniteca-${info.version}.part")
+        var done = 0L; var expected = -1L
         val client = Net.http.newBuilder().readTimeout(60, java.util.concurrent.TimeUnit.SECONDS).build()
         client.newCall(okhttp3.Request.Builder().url(info.apkUrl).build()).execute().use { r ->
             if (!r.isSuccessful) error("HTTP ${r.code}")
             val body = r.body ?: error("resposta vazia")
             val total = if (body.contentLength() > 0) body.contentLength() else info.sizeBytes
-            var done = 0L; var last = 0f
+            var last = 0f; expected = body.contentLength()
             body.byteStream().use { ins -> part.outputStream().use { os ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
@@ -257,6 +258,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
                 }
             } }
         }
+        if (expected > 0 && done != expected) { part.delete(); error("o download veio incompleto ($done de $expected bytes). Tente de novo com uma internet estável") }
         if (part.length() < 100_000) { part.delete(); error("arquivo muito pequeno (link errado?)") }
         if (!part.renameTo(out)) error("não consegui salvar o arquivo")
         out.absolutePath

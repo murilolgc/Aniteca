@@ -689,6 +689,46 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     /** Qualidade das páginas dos quadrinhos: OFF, AUTO ou STRONG. Fica só neste aparelho. */
     fun setPageEnhance(v: String) = mutate { l -> l.copy(settings = l.settings.copy(pageEnhance = v)) }
 
+    // ---- importar o backup do Aniyomi ----
+    var aniEntries by mutableStateOf<List<AniEntry>>(emptyList())   // obras lidas do backup (ficam aqui para "Importar de novo" depois de cadastrar fontes)
+    var aniReport by mutableStateOf<AniReport?>(null)
+    var aniMsg by mutableStateOf("")
+    fun loadAniyomi(bytes: ByteArray) {
+        scope.launch {
+            aniMsg = "Lendo o backup…"; aniReport = null
+            val parsed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { try { Aniyomi.parse(bytes) } catch (e: Throwable) { null } }
+            if (parsed == null) { aniMsg = "Não consegui ler esse arquivo. Use o backup do Aniyomi (.tachibk ou .proto.gz), feito em Mais → Backup e restauração."; return@launch }
+            if (parsed.isEmpty()) { aniMsg = "O backup não tem nenhuma obra na biblioteca."; return@launch }
+            aniEntries = parsed; aniMsg = ""
+            applyAniyomi()
+        }
+    }
+    /** Adiciona à biblioteca as obras do backup cuja fonte existe aqui; as outras ficam na lista do que falta. Pode ser repetido sem duplicar. */
+    fun applyAniyomi() {
+        scope.launch {
+            val entries = aniEntries; if (entries.isEmpty()) return@launch
+            val now = backend.nowMs()
+            var added = 0; var already = 0; val missing = ArrayList<AniEntry>()
+            backend.mutate { l ->
+                added = 0; already = 0; missing.clear()
+                val have = l.items.map { Aniyomi.urlKey(it.pageUrl) }.toHashSet()
+                val fresh = ArrayList<Item>(); val newCats = LinkedHashSet<String>()
+                for (e in entries) {
+                    val s = Aniyomi.findSource(l.sources, e.sourceName)
+                    if (s == null || e.url.isBlank()) { missing += e; continue }
+                    val pageUrl = Aniyomi.pageUrl(s, e.url)
+                    if (!have.add(Aniyomi.urlKey(pageUrl))) { already++; continue }
+                    val adult = s.adult || (l.settings.autoDetect && Nsfw.detect(pageUrl, e.title))
+                    fresh += Item(pageUrl, s.baseUrl, e.title, e.thumb, e.kind, adult, updatedMs = now, addedMs = now, categories = e.categories, author = e.author)
+                    newCats.addAll(e.categories); added++
+                }
+                l.copy(items = l.items + fresh, categories = l.categories + newCats.filter { n -> l.categories.none { it.name == n } }.map { Category(it) })
+            }
+            aniReport = AniReport(added, already, missing.toList())
+            if (added > 0) { dirty = true; scheduleSync(); toast = "$added obra(s) importada(s) ✓" }
+        }
+    }
+
     /** Pesquisa só por TAG: acha, em cada fonte, a tag com esse nome (as do menu do site e as que o app já viu nos itens) e lista o que tem nela. */
     fun searchTag(q: String, only: Set<String>) {
         scope.launch {

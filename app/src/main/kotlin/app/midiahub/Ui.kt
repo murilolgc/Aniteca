@@ -368,6 +368,7 @@ private fun DrawScope.drawPhoneIcon() {
             item { MenuRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
             item { MenuRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
             item { MenuRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Aniteca" else "Aniteca Neo") { sec = "theme" } }
+            item { MenuRow("📥", "Importar do Aniyomi", "backup .tachibk: animes e quadrinhos") { sec = "aniyomi" } }
             item { MenuRow("🔗", "Fontes", "${lib.sources.count { lib.settings.showAdult || !it.adult }} cadastrada(s)") { sec = "sources" } }
             item { MenuRow("☁", "Conta e nuvem", if (st.session) "Conectado: ${st.backend.email() ?: ""}" else "Sem conta") { sec = "account" } }
             item { MenuRow("🔒", "Privacidade", "Ocultação e detecção") { sec = "adult" } }
@@ -375,6 +376,7 @@ private fun DrawScope.drawPhoneIcon() {
             item { MenuRow("🕘", "Versões", "Versão ${Config.APP_VERSION}" + (st.update?.let { " · ⬆ ${it.version} disponível" } ?: "")) { sec = "versions" } }
         }
         "theme" -> Column { BackRow { sec = null }; AppearanceSection(st, lib) }
+        "aniyomi" -> Column(Modifier.fillMaxSize()) { BackRow { sec = null }; Box(Modifier.weight(1f)) { AniyomiSection(st, lib) } }
         "sources" -> Column { BackRow { sec = null }; SourcesTab(st, lib) }
         "account" -> Column { BackRow { sec = null }; AccountSection(st) }
         "adult" -> Column { BackRow { sec = null }; AdultSection(st, lib, onAskAge) }

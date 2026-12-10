@@ -4,6 +4,13 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.13.0",
+        added = listOf("Ajustes → Importar do Aniyomi: lê o backup (.tachibk) e adiciona à biblioteca os animes e quadrinhos que têm uma fonte cadastrada aqui; o que falta aparece em vermelho, com a fonte ao lado do título, e dá para cadastrar o site ali mesmo"),
+        changed = emptyList(), removed = emptyList()),
+    Version("0.12.1",
+        added = emptyList(),
+        changed = listOf("Atualização: se a instalação falhar, o app mostra o motivo exato (assinatura diferente, arquivo incompleto, sem espaço...) em vez de só \"app não instalado\"", "O download da atualização confere se veio inteiro antes de tentar instalar"),
+        removed = emptyList()),
     Version("0.12.0",
         added = listOf("Redes sociais: o detector agora lê links do Reddit (sub, usuário, busca ou post), do X (post) e do TikTok (vídeo ou perfil) e mostra as imagens, vídeos e galerias deles",
             "Central: nova seção \"Imagens\" com as imagens da biblioteca e as novidades das fontes de imagem",
