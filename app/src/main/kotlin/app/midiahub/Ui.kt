@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
     val st = remember { AppState(backend, scope) }
     val lib by backend.lib.collectAsState()
     var tab by remember { mutableStateOf(0) }
+    LaunchedEffect(st.goTab) { st.goTab?.let { tab = it; st.goTab = null } }
     var ageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val clusters = remember(lib.items, lib.settings.groupSimilar) { if (lib.settings.groupSimilar) Similar.cluster(lib.items) else emptyMap() }   // mini IA: grupos por nome e capa
     LaunchedEffect(st.toast) { if (st.toast != null) { delay(3500); st.toast = null } }
@@ -637,6 +638,11 @@ private fun DrawScope.drawPhoneIcon() {
                 val h = backend.check(url)
                 if (h is Health.Dead) err = "Link obsoleto: ${h.why}"
                 else {
+                    // coleção (tag, categoria, série, artista...): abre o que está dentro dela, na busca, em vez de tentar ler como obra
+                    if (!isEpisode && parent == null && item.kind != Kind.VIDEO && collectionUrl.containsMatchIn(url)) {
+                        val col = try { backend.browse(url) } catch (e: Exception) { null }
+                        if (col != null && col.hits.size >= 2) { st.openCollection(item, col); onBack(); return@LaunchedEffect }
+                    }
                     suspend fun tryVideo(): Boolean {
                         cands = backend.resolveVideos(url)
                         if (cands.isNotEmpty()) return true
@@ -665,6 +671,10 @@ private fun DrawScope.drawPhoneIcon() {
                     for (o in order) {
                         ok = when (o) { 0 -> tryVideo(); 1 -> tryComic(); else -> { pages = backend.resolveImages(url); pages.isNotEmpty() } }
                         if (ok) break
+                    }
+                    if (!ok && !isEpisode && parent == null && item.kind != Kind.VIDEO) {   // não achou páginas: talvez seja uma lista de outras obras
+                        val col = try { backend.browse(url) } catch (e: Exception) { null }
+                        if (col != null && col.hits.count { it.thumb != null } >= 4 && col.hits.map { it.title }.distinct().size >= 4) { st.openCollection(item, col); onBack(); return@LaunchedEffect }
                     }
                     if (!ok) {   // nada achado: página no modo assistido (fecha pop-up, clica no player, procura o vídeo)
                         cands = emptyList(); pages = emptyList(); eps = emptyList()
@@ -722,10 +732,10 @@ private fun DrawScope.drawPhoneIcon() {
                 Box(if (full) Modifier.fillMaxSize() else Modifier.fillMaxWidth().aspectRatio(16 / 9f)) {
                     VideoPlayer(cands[idx.coerceIn(0, cands.size - 1)], if (lastPos >= 0) lastPos else resume?.positionMs ?: 0L,
                         { pos, d -> if (d > 0) dur = d; lastPos = pos; st.saveProgress(item.pageUrl, pos, 0, d, 0, parent?.pageUrl ?: "", label) },
-                        Modifier.fillMaxSize(), playRef ?: item.pageUrl, playCookie ?: backend.cookieHeader(item.pageUrl)) {
+                        Modifier.fillMaxSize(), playRef ?: item.pageUrl, playCookie ?: backend.cookieHeader(item.pageUrl),
+                        title = item.title, full = full, onFull = { full = !full }, onBack = { if (full) full = false else onBack() }) {
                         if (idx + 1 < cands.size) idx++ else { err = "Não consegui reproduzir esse vídeo. Abrindo o modo compatível."; useWeb = true; full = false }
                     }
-                    TextButton({ full = !full }, Modifier.align(Alignment.TopEnd)) { Text(if (full) "⛶ Sair" else "⛶ Tela cheia", color = Color.White) }
                 }
             }
             if (pages.isNotEmpty()) Box(Modifier.weight(1f).statusBarsPadding()) { ComicReader(st, item, pages, resume?.pageIndex ?: 0, parent?.pageUrl ?: "", label) }

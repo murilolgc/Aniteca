@@ -69,7 +69,9 @@ fun PlatformBackHandler(enabled: Boolean, onBack: () -> Unit) = BackHandler(enab
 @OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun VideoPlayer(url: String, startMs: Long, onProgress: (Long, Long) -> Unit, modifier: Modifier = Modifier,
-                referer: String? = null, cookie: String = "", onError: (String) -> Unit = {}) {
+                referer: String? = null, cookie: String = "", title: String = "", full: Boolean = false, onFull: (() -> Unit)? = null,
+                onBack: (() -> Unit)? = null, onError: (String) -> Unit = {}) {
+    var zoom by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val onErr by rememberUpdatedState(onError)
     val onProg by rememberUpdatedState(onProgress)
@@ -92,7 +94,12 @@ fun VideoPlayer(url: String, startMs: Long, onProgress: (Long, Long) -> Unit, mo
     }
     LaunchedEffect(player) { while (true) { delay(5000); if (player.isPlaying) onProg(player.currentPosition, player.duration.coerceAtLeast(0L)) } }
     DisposableEffect(player) { onDispose { onProg(player.currentPosition, player.duration.coerceAtLeast(0L)); player.release() } }
-    AndroidView(factory = { PlayerView(it).apply { this.player = player } }, modifier = modifier)
+    Box(modifier) {
+        AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = false } },
+            update = { it.resizeMode = if (zoom) androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM else androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT },
+            modifier = Modifier.fillMaxSize())
+        key(player) { VideoHud(player, title, full, onFull, onBack, zoom) { zoom = !zoom } }
+    }
 }
 
 /** Tela cheia em paisagem (esconde as barras do sistema) enquanto [enabled]. */

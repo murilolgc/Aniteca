@@ -1,4 +1,6 @@
-Aniteca 0.13.0
+Aniteca 0.14.0
 
-- Importar do Aniyomi (Ajustes): lê o backup .tachibk e adiciona animes e quadrinhos cujas fontes já estão cadastradas; o que falta aparece em vermelho com a fonte ao lado do título.
-- Atualização: se a instalação falhar, o app mostra o motivo exato; o download é conferido antes de instalar (0.12.1).
+- Busca: resultado que é coleção (tag, categoria, série, artista) abre só o que está dentro dela.
+- Busca (os dois temas): filtros num botão ao lado da barra de pesquisa.
+- Player de vídeo (os dois temas): controles no estilo do Aniyomi.
+- Tema Aniteca: biblioteca no estilo do Aniyomi (filtros em folha, abas de categoria, seleção de várias obras).

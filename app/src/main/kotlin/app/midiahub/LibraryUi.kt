@@ -1,5 +1,8 @@
 package app.midiahub
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,6 +52,7 @@ import kotlin.math.roundToInt
 
 /** Biblioteca (um botão só embaixo): botões de Vídeos, Quadrinhos e Imagens no topo; categorias e filtros recolhidos. */
 @Composable fun LibraryScreen(st: AppState, lib: Library, cl: Map<String, String>) {
+    if (LocalAniyomi.current) { AniyomiLibraryScreen(st, lib, cl); return }   // tema "Aniteca": biblioteca no estilo do Aniyomi
     val type = lib.settings.libraryType.coerceIn(0, 2)
     var filters by remember { mutableStateOf(false) }
     var libQ by remember { mutableStateOf("") }
@@ -77,7 +81,8 @@ import kotlin.math.roundToInt
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@Composable fun LibraryTab(st: AppState, lib: Library, kind: Kind, showFilters: Boolean, cl: Map<String, String>, query: String = "") {
+@Composable fun LibraryTab(st: AppState, lib: Library, kind: Kind, showFilters: Boolean, cl: Map<String, String>, query: String = "",
+                           selected: SnapshotStateList<String>? = null, favOnly: Boolean = false, newOnly: Boolean = false, onItems: ((List<String>) -> Unit)? = null) {
     var catSel by remember { mutableStateOf(lib.settings.libraryCat.let { c ->
         if ((c.startsWith("c:") && lib.categories.none { it.name == c.drop(2) }) || (c == "nsfw" && !lib.settings.showAdult)) "all" else c }) }
     val setCat: (String) -> Unit = { v -> catSel = v; st.setLibCat(v) }
@@ -93,12 +98,17 @@ import kotlin.math.roundToInt
             catSel == "fav" -> it.fav
             catSel.startsWith("c:") -> catSel.drop(2) in it.categories
             else -> true } }.filter {
-        when (lib.settings.libraryDl) { "DL" -> it.localPath != null; "NOT" -> it.localPath == null; else -> true } }.filter {
+        when (lib.settings.libraryDl) { "DL" -> it.localPath != null; "NOT" -> it.localPath == null; else -> true } }.filter { (!favOnly || it.fav) && (!newOnly || it.hasNew()) }.filter {
         val qn = Rel.norm(query).trim()
         qn.isEmpty() || Rel.norm(it.title).contains(qn) || Rel.norm(it.author).contains(qn) || it.tags.any { t -> Rel.norm(t.name).contains(qn) } }
     val entries = buildEntries(lib, base, sort, group = kind != Kind.IMAGE, cl = cl)
+    SideEffect { onItems?.invoke(base.map { it.pageUrl }) }
     val cats = lib.categories.filter { lib.settings.showAdult || !it.nsfw }
     val header: @Composable () -> Unit = {
+        if (LocalAniyomi.current && catSel.startsWith("c:")) Row {
+            TextButton({ editCat = lib.categories.firstOrNull { it.name == catSel.drop(2) } }) { Text("✎ Editar \"${catSel.drop(2)}\"") }
+            TextButton({ delCat = catSel.drop(2) }) { Text("🗑 Excluir") }
+        }
         if (showFilters) Column {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip(sort == "LAST_SEEN", "🕘 Último visto") { st.setLibrarySort("LAST_SEEN") }
@@ -124,13 +134,18 @@ import kotlin.math.roundToInt
         }
     }
     val aniy = LocalAniyomi.current
+    Column(Modifier.fillMaxSize()) {
+    if (aniy) AniyomiCatTabs(catSel, cats, lib.settings.showAdult, setCat) { newCat = true }
+    Box(Modifier.weight(1f)) {
     if (grid) LazyVerticalGrid(GridCells.Adaptive(if (aniy) 110.dp else 150.dp), Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) { header() }
-        gridItems(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(st, lib, e.item); is Group -> GroupCard(st, lib, e) } }
+        gridItems(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(st, lib, e.item, selected); is Group -> GroupCard(st, lib, e) } }
     } else LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { header() }
         items(entries, key = { it.key }) { e -> when (e) { is Single -> LibRow(st, lib, e.item); is Group -> GroupRow(st, lib, e) } }
+    }
+    }
     }
     if (newCat) AlertDialog({ newCat = false }, title = { Text("Nova categoria") },
         text = { Column { OutlinedTextField(nName, { nName = it }, label = { Text("Nome") }, singleLine = true)
@@ -184,13 +199,19 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
         Text(text, maxLines = 2, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge) }
 
 /** Cartão da biblioteca no tema "Aniteca": capa vertical com título sobre a imagem e etiquetas; as funções (baixar, menu, progresso) ficam numa linha fina embaixo. */
-@Composable fun AniyomiLibCard(st: AppState, lib: Library, i: Item) {
+@OptIn(ExperimentalFoundationApi::class)
+@Composable fun AniyomiLibCard(st: AppState, lib: Library, i: Item, selected: SnapshotStateList<String>? = null) {
     val status = libStatus(lib, i)
+    val isSel = selected?.contains(i.pageUrl) == true
+    val toggle = { if (selected != null) { if (!selected.remove(i.pageUrl)) selected.add(i.pageUrl) } }
     Column {
-        Box(Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.IMAGE) 1f else 2 / 3f).clip(RoundedCornerShape(6.dp)).clickable { st.viewing = i }) {
+        Box(Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.IMAGE) 1f else 2 / 3f).clip(RoundedCornerShape(6.dp))
+            .then(if (isSel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)) else Modifier)
+            .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() else st.viewing = i }, onLongClick = { toggle() })) {
             Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title, Modifier.fillMaxSize())
             CoverTitle(i.title)
             Row(Modifier.align(Alignment.TopStart).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (isSel) CoverBadge("✓", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                 if (i.hasNew()) CoverBadge("Novo", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                 if (i.localPath != null) CoverBadge("Baixado", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary)
             }
@@ -209,8 +230,8 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
     }
 }
 
-@Composable fun LibCard(st: AppState, lib: Library, i: Item) {
-    if (LocalAniyomi.current) { AniyomiLibCard(st, lib, i); return }
+@Composable fun LibCard(st: AppState, lib: Library, i: Item, selected: SnapshotStateList<String>? = null) {
+    if (LocalAniyomi.current) { AniyomiLibCard(st, lib, i, selected); return }
     val status = libStatus(lib, i); val copy = rememberAuthorCopy(st)
     Column(Modifier.clickable { st.viewing = i }) {
         Box {

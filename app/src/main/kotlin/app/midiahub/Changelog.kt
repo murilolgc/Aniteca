@@ -4,6 +4,12 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.14.0",
+        added = listOf("Busca: quando um resultado é uma coleção (tag, categoria, série, artista), ele abre só o que está dentro dela, na própria busca",
+            "Busca (nos dois temas): os filtros ficaram num botão ao lado da barra de pesquisa, que agora ocupa quase toda a largura",
+            "Player de vídeo (nos dois temas): controles no estilo do Aniyomi, com título, play/pause, ±10 s (toque duplo nas laterais), velocidade, +85 s, cadeado, girar, enquadrar e tela cheia",
+            "Tema Aniteca: biblioteca no estilo do Aniyomi, com título do tipo, pesquisa com ←, botão de filtros (Filtrar, Ordenar, Visualizar), menu ⋮, abas de categoria e seleção de várias obras com barra de ações"),
+        changed = emptyList(), removed = emptyList()),
     Version("0.13.0",
         added = listOf("Ajustes → Importar do Aniyomi: lê o backup (.tachibk) e adiciona à biblioteca os animes e quadrinhos que têm uma fonte cadastrada aqui; o que falta aparece em vermelho, com a fonte ao lado do título, e dá para cadastrar o site ali mesmo"),
         changed = emptyList(), removed = emptyList()),

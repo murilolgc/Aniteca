@@ -9,6 +9,9 @@ class DupPrompt(val s: Source, val h: Hit, val cats: List<String>, val existing:
 /** Pergunta "em que qualidade baixar?" para um ou vários vídeos (numa série, vale para todos). */
 class QualityReq(val items: List<Item>)
 /** Pedido para escolher categorias (várias ao mesmo tempo): [initial] já marcadas, [onDone] recebe as escolhidas. */
+/** Endereços de sites de quadrinhos que são listas de OUTRAS obras (tag, categoria, série, artista...), não uma obra. */
+val collectionUrl = Regex("/(tags?|categor(?:y|ies)|artists?|groups?|parod(?:y|ies)|characters?|series|collections?|genres?|labels?|circles?)/", RegexOption.IGNORE_CASE)
+
 class PickerReq(val initial: List<String>, val onDone: (List<String>) -> Unit)
 
 /** Um bloco de recomendação: itens da MESMA fonte com as mesmas tags do que você viu. */
@@ -315,6 +318,19 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                 catch (e: Exception) { warn("Falha ao abrir a categoria: ${e.message}") }
             }
             busy = false
+        }
+    }
+
+    var goTab by mutableStateOf<Int?>(null)    // pedido para trocar de aba (2 = busca)
+    /** O resultado aberto era uma coleção (tag, categoria, série...): mostra na busca só as obras que estão dentro dela. */
+    fun openCollection(from: Item, p: PageResult) {
+        val s = lib.sources.firstOrNull { it.baseUrl == from.sourceUrl } ?: return
+        scope.launch {
+            busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); resetRows()
+            resultsLabel = "📂 ${from.title} — ${s.name}"
+            results = vetted(backend.guard(p.hits, s.baseUrl), s.baseUrl, true).map { s to it }
+            p.next?.let { cursors[s.baseUrl] = it }
+            expanded = s.baseUrl; goTab = 2; busy = false
         }
     }
 

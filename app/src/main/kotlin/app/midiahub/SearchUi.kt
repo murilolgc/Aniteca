@@ -50,19 +50,21 @@ import kotlin.math.roundToInt
  * Busca: a barra fica fixa no topo; abaixo, uma LINHA por fonte (nome do link de origem em cima) com os resultados numa roleta
  * horizontal. Tocar no nome da fonte abre só aquela busca em tamanho grande (lista/blocos); ao voltar, tudo retoma de onde parou.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable fun SearchTab(st: AppState, lib: Library) {
     var q by remember { mutableStateOf("") }; var kind by remember { mutableStateOf<Kind?>(null) }
     var showCats by remember { mutableStateOf(false) }; var catSrc by remember { mutableStateOf<String?>(null) }
     var sel by remember { mutableStateOf<Set<String>?>(null) }   // null = usar as favoritas (ou todas, se não houver favoritas)
     val kindScroll = rememberScrollState(); val srcScroll = rememberScrollState()
     var tagMode by remember { mutableStateOf(false) }   // pesquisar só pela TAG (gênero)
+    var showFilters by remember { mutableStateOf(false) }
     val vis = lib.sources.filter { lib.settings.showAdult || !it.adult }
     val pool = vis
     val favs = pool.filter { it.favorite }.map { it.baseUrl }.toSet()
     val effective: Set<String> = (sel ?: favs).filter { u -> pool.any { it.baseUrl == u } }.toSet()   // vazio = todas as fontes
     val tick = st.loginTick
     val loggedPool = if (tick >= 0) pool.filter { (effective.isEmpty() || it.baseUrl in effective) && st.backend.hasCookie(it.baseUrl) } else emptyList()
+    val filtersOn = kind != null || tagMode || sel != null
     val grid = lib.settings.gridView
     val libUrls = remember(lib.items) { lib.items.map { it.pageUrl }.toSet() }
     // nomes para completar: pesquisas recentes, biblioteca, o que já foi aberto e o que apareceu na busca
@@ -103,32 +105,9 @@ import kotlin.math.roundToInt
         if (expanded != null) snapshotFlow { (if (grid) gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index else listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index) ?: 0 }
             .distinctUntilChanged().collect { last -> if (xs.isNotEmpty() && last >= xs.size - 4) st.loadMore(expanded) }
     }
-    Box(Modifier.fillMaxSize().clipToBounds().nestedScroll(conn)) {
-        val topPad = with(density) { (pinnedPx + collPx).toDp() }
-        if (expanded == null) {
-            LazyColumn(Modifier.fillMaxSize(), state = rowsState, contentPadding = PaddingValues(top = topPad, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(bySource, key = { it.first.baseUrl }) { (s, hits) -> SourceRow(st, lib, s, hits, libUrls) }
-            }
-        } else if (grid) LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(top = topPad),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            gridItems(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier) }
-        } else LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = topPad)) {
-            items(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitRow(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult)) }
-        }
-        // parte que recolhe (abaixo da barra)
-        Column(Modifier.onSizeChanged { collPx = it.height.toFloat() }.offset { IntOffset(0, (pinnedPx - frac * collPx).roundToInt()) }
-            .background(MaterialTheme.colorScheme.background)) {
-            if (expanded != null) {
-                val src = lib.sources.firstOrNull { it.baseUrl == expanded }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ st.expanded = null }) { Text("← Voltar") }
-                    Column(Modifier.weight(1f)) {
-                        Text(src?.name ?: "", maxLines = 1, style = MaterialTheme.typography.titleMedium)
-                        Text("${xs.size} resultado(s)" + (if (st.loadingMore) " · carregando mais…" else ""), style = MaterialTheme.typography.labelSmall)
-                    }
-                    AssistChip({ st.setGridView(!grid) }, { Text(if (grid) "☰ Lista" else "▦ Blocos") })
-                }
-            } else {
+    if (showFilters) ModalBottomSheet({ showFilters = false }) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Filtros da busca", style = MaterialTheme.typography.titleMedium)
                 Row(Modifier.horizontalScroll(kindScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Chip(kind == null, "Tudo") { kind = null }; Chip(kind == Kind.VIDEO, "Vídeos") { kind = Kind.VIDEO }
                     Chip(kind == Kind.COMIC, "Quadrinhos") { kind = Kind.COMIC }; Chip(kind == Kind.IMAGE, "Imagens") { kind = Kind.IMAGE }
@@ -155,6 +134,34 @@ import kotlin.math.roundToInt
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { s.cats.forEach { c -> AssistChip({ st.browse(s, c) }, { Text(c.name) }) } }
                     }
                 }
+        }
+    }
+    Box(Modifier.fillMaxSize().clipToBounds().nestedScroll(conn)) {
+        val topPad = with(density) { (pinnedPx + collPx).toDp() }
+        if (expanded == null) {
+            LazyColumn(Modifier.fillMaxSize(), state = rowsState, contentPadding = PaddingValues(top = topPad, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(bySource, key = { it.first.baseUrl }) { (s, hits) -> SourceRow(st, lib, s, hits, libUrls) }
+            }
+        } else if (grid) LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(top = topPad),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            gridItems(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier) }
+        } else LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(top = topPad)) {
+            items(xs, key = { it.first.baseUrl + "|" + it.second.pageUrl }) { (s, h) -> HitRow(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult)) }
+        }
+        // parte que recolhe (abaixo da barra)
+        Column(Modifier.onSizeChanged { collPx = it.height.toFloat() }.offset { IntOffset(0, (pinnedPx - frac * collPx).roundToInt()) }
+            .background(MaterialTheme.colorScheme.background)) {
+            if (expanded != null) {
+                val src = lib.sources.firstOrNull { it.baseUrl == expanded }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ st.expanded = null }) { Text("← Voltar") }
+                    Column(Modifier.weight(1f)) {
+                        Text(src?.name ?: "", maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                        Text("${xs.size} resultado(s)" + (if (st.loadingMore) " · carregando mais…" else ""), style = MaterialTheme.typography.labelSmall)
+                    }
+                    AssistChip({ st.setGridView(!grid) }, { Text(if (grid) "☰ Lista" else "▦ Blocos") })
+                }
+            } else {
                 if (vis.isEmpty()) Text("Nenhuma fonte ainda. Vá em Ajustes → Fontes e adicione o link de um site.")
                 if (st.resultsLabel.isNotBlank()) Text(st.resultsLabel, style = MaterialTheme.typography.labelLarge)
                 if (st.searchInfo.isNotBlank()) Text(st.searchInfo, style = MaterialTheme.typography.labelSmall)
@@ -166,7 +173,8 @@ import kotlin.math.roundToInt
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AutoCompleteField(q, { q = it }, if (tagMode) emptyList() else suggPool, Modifier.weight(1f),
                     label = { Text(if (tagMode) "Tag (ex.: Ação)" else "Nome, autor ou categoria") }, onSearch = { go() })
-                Button({ go() }, Modifier.padding(start = 6.dp), enabled = !st.busy) { Text("🔎") }
+                IconButton({ showFilters = true }) { BadgedBox(badge = { if (filtersOn) Badge() }) { Text("☰", style = MaterialTheme.typography.titleLarge) } }
+                Button({ go() }, Modifier.padding(start = 2.dp), enabled = !st.busy) { Text("🔎") }
             }
             if (st.busy || st.loadingMore) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
