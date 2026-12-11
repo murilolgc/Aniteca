@@ -1,4 +1,5 @@
 package app.midiahub
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -59,8 +60,15 @@ import kotlin.math.roundToInt
     val libPool = remember(lib.items, type) { lib.items.filter { lib.visible(it) && it.kind == listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE)[type] }
         .flatMap { listOf(it.title, it.author) }.filter { it.isNotBlank() }.distinct() }
     LaunchedEffect(Unit) { st.checkNew() }   // olha se há episódios/páginas novos (aos poucos, sem travar)
+    val selected = remember { mutableStateListOf<String>() }
+    var visible by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(type) { selected.clear() }
+    PlatformBackHandler(selected.isNotEmpty()) { selected.clear() }
+    val kindNow = listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE)[type]
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (selected.isNotEmpty()) SelectionHeader(selected, visible)
+        else Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(38.dp))
             listOf("Vídeos", "Quadrinhos", "Imagens").forEachIndexed { i, t ->
                 if (type == i) Button({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
@@ -75,8 +83,10 @@ import kotlin.math.roundToInt
             if (st.analysisMsg.isNotBlank()) Text(st.analysisMsg, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)
         }
         Box(Modifier.weight(1f)) {
-            when (type) { 0 -> LibraryTab(st, lib, Kind.VIDEO, filters, cl, libQ); 1 -> LibraryTab(st, lib, Kind.COMIC, filters, cl, libQ); else -> LibraryTab(st, lib, Kind.IMAGE, filters, cl, libQ) }
+            LibraryTab(st, lib, kindNow, filters, cl, libQ, selected) { visible = it }
         }
+    }
+    if (selected.isNotEmpty()) SelectionBar(st, lib, selected, kindNow, Modifier.align(Alignment.BottomCenter))
     }
 }
 
@@ -90,6 +100,7 @@ import kotlin.math.roundToInt
     var editCat by remember { mutableStateOf<Category?>(null) }; var delCat by remember { mutableStateOf<String?>(null) }
     val grid = lib.settings.libraryGrid
     val sort = lib.settings.librarySort
+    val computed = remember(lib.items, lib.progress, lib.categories, lib.settings.showAdult, lib.settings.libraryDl, lib.settings.groupSimilar, sort, kind, catSel, query, favOnly, newOnly, cl) {
     val base = lib.items.filter { lib.visible(it) && it.kind == kind }.filter {
         when {
             catSel == "all" -> true                           // todas as categorias do tipo (o +18 só aparece com o +18 ligado, com a tag NSFW)
@@ -101,9 +112,12 @@ import kotlin.math.roundToInt
         when (lib.settings.libraryDl) { "DL" -> it.localPath != null; "NOT" -> it.localPath == null; else -> true } }.filter { (!favOnly || it.fav) && (!newOnly || it.hasNew()) }.filter {
         val qn = Rel.norm(query).trim()
         qn.isEmpty() || Rel.norm(it.title).contains(qn) || Rel.norm(it.author).contains(qn) || it.tags.any { t -> Rel.norm(t.name).contains(qn) } }
-    val entries = buildEntries(lib, base, sort, group = kind != Kind.IMAGE, cl = cl)
-    SideEffect { onItems?.invoke(base.map { it.pageUrl }) }
-    val cats = lib.categories.filter { lib.settings.showAdult || !it.nsfw }
+    base to buildEntries(lib, base, sort, group = kind != Kind.IMAGE, cl = cl)
+    }
+    val base = computed.first; val entries = computed.second
+    val baseUrls = remember(base) { base.map { it.pageUrl } }
+    SideEffect { onItems?.invoke(baseUrls) }
+    val cats = lib.categories.filter { (lib.settings.showAdult || !it.nsfw) && (it.kind == null || it.kind == kind) }
     val header: @Composable () -> Unit = {
         if (LocalAniyomi.current && catSel.startsWith("c:")) Row {
             TextButton({ editCat = lib.categories.firstOrNull { it.name == catSel.drop(2) } }) { Text("✎ Editar \"${catSel.drop(2)}\"") }
@@ -143,14 +157,14 @@ import kotlin.math.roundToInt
         gridItems(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(st, lib, e.item, selected); is Group -> GroupCard(st, lib, e) } }
     } else LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { header() }
-        items(entries, key = { it.key }) { e -> when (e) { is Single -> LibRow(st, lib, e.item); is Group -> GroupRow(st, lib, e) } }
+        items(entries, key = { it.key }) { e -> when (e) { is Single -> LibRow(st, lib, e.item, selected); is Group -> GroupRow(st, lib, e) } }
     }
     }
     }
     if (newCat) AlertDialog({ newCat = false }, title = { Text("Nova categoria") },
         text = { Column { OutlinedTextField(nName, { nName = it }, label = { Text("Nome") }, singleLine = true)
             if (lib.settings.showAdult) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(nNsfw, { nNsfw = it }); Text("Categoria NSFW") } } },
-        confirmButton = { TextButton({ st.addCategory(nName, nNsfw); nName = ""; nNsfw = false; newCat = false }) { Text("Criar") } },
+        confirmButton = { TextButton({ st.addCategory(nName, nNsfw, kind); nName = ""; nNsfw = false; newCat = false }) { Text("Criar") } },
         dismissButton = { TextButton({ newCat = false }) { Text("Cancelar") } })
     editCat?.let { c -> EditCategoryDialog(st, c, { old, new -> if (catSel == "c:$old") setCat("c:$new") }) { editCat = null } }
     delCat?.let { n -> ConfirmDeleteCategory(st, n, { setCat("all") }) { delCat = null } }
@@ -164,7 +178,7 @@ import kotlin.math.roundToInt
 @Composable fun StatusLine(s: Status?, modifier: Modifier = Modifier) {
     if (s == null) return
     Column(modifier) {
-        Text(s.label, style = MaterialTheme.typography.labelSmall, color = if (s.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
+        Text(s.label, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = if (s.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
         s.frac?.let { f -> LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().height(3.dp)) }
     }
 }
@@ -217,23 +231,27 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
             }
             if (lib.settings.showAdult && lib.isAdult(i)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { NsfwTag() }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { StatusLine(status) }
+        StatusLine(status, Modifier.fillMaxWidth())
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             DownloadButton(st, i)
-            ItemMenu(listOf(
+            CompactMenu(listOf(
                 doneEntry(st, i, status),
                 "✎ Editar" to { st.editing = i },
-                "📁 Categorias" to { st.picker = PickerReq(i.categories) { c -> st.setCategories(i, c) } },
+                "📁 Categorias" to { st.picker = PickerReq(i.categories, i.kind) { c -> st.setCategories(i, c) } },
                 (if (i.adult) "Tirar da área restrita" else "Mover para área restrita") to { st.toggleItemAdult(i) },
                 "✖ Remover da biblioteca" to { st.removeItem(i) }))
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable fun LibCard(st: AppState, lib: Library, i: Item, selected: SnapshotStateList<String>? = null) {
     if (LocalAniyomi.current) { AniyomiLibCard(st, lib, i, selected); return }
     val status = libStatus(lib, i); val copy = rememberAuthorCopy(st)
-    Column(Modifier.clickable { st.viewing = i }) {
+    val isSel = selected != null && selected.isNotEmpty() && selected.contains(i.pageUrl)
+    val toggle = { if (selected != null) { if (!selected.remove(i.pageUrl)) selected.add(i.pageUrl) } }
+    Column(Modifier.then(if (isSel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier)
+        .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() else st.viewing = i }, onLongClick = { toggle() })) {
         Box {
             Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title,
                 Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.VIDEO) 16 / 9f else if (i.kind == Kind.IMAGE) 1f else 0.72f).clip(RoundedCornerShape(8.dp)))
@@ -249,17 +267,20 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
             ItemMenu(listOf(
                 doneEntry(st, i, status),
                 "✎ Editar" to { st.editing = i },
-                "📁 Categorias" to { st.picker = PickerReq(i.categories) { c -> st.setCategories(i, c) } },
+                "📁 Categorias" to { st.picker = PickerReq(i.categories, i.kind) { c -> st.setCategories(i, c) } },
                 (if (i.adult) "Tirar da área restrita" else "Mover para área restrita") to { st.toggleItemAdult(i) },
                 "✖ Remover da biblioteca" to { st.removeItem(i) }))
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable fun LibRow(st: AppState, lib: Library, i: Item) {
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable fun LibRow(st: AppState, lib: Library, i: Item, selected: SnapshotStateList<String>? = null) {
     val status = libStatus(lib, i); val copy = rememberAuthorCopy(st)
-    Column {
+    val isSel = selected != null && selected.isNotEmpty() && selected.contains(i.pageUrl)
+    val toggle = { if (selected != null) { if (!selected.remove(i.pageUrl)) selected.add(i.pageUrl) } }
+    Column(Modifier.then(if (isSel) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
+        .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() }, onLongClick = { toggle() })) {
         ListItem(colors = liClear(), 
             leadingContent = { Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
             headlineContent = { Text(i.title, maxLines = 2) },
@@ -270,7 +291,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
                 Text((if (i.localPath != null) "Baixado" else "Só online") + " · " + i.categories.joinToString().ifBlank { "Sem categoria" }); StatusLine(status) } })
         FlowRow { TextButton({ st.viewing = i }) { Text("▶ Abrir") }
             DownloadButton(st, i)
-            TextButton({ st.picker = PickerReq(i.categories) { c -> st.setCategories(i, c) } }) { Text("📁 Categorias") }
+            TextButton({ st.picker = PickerReq(i.categories, i.kind) { c -> st.setCategories(i, c) } }) { Text("📁 Categorias") }
             ItemMenu(listOf(
                 doneEntry(st, i, status),
                 "✎ Editar" to { st.editing = i },

@@ -4,6 +4,20 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.15.0",
+        added = listOf("Busca: seletor Anime / Mangá / Imagem em cima da barra (só as fontes do tipo escolhido entram); filtros Fixado, Todas e Há resultados; uma busca nova cancela a anterior de vez",
+            "Fontes: cada fonte tem o tipo (Anime, Mangá ou Imagem), com botões para trocar e \"Detectar\"; ao cadastrar dá para escolher o tipo",
+            "Ajustes → Categorias: organizador com categorias separadas por vídeo, quadrinho e imagem (criar, renomear, apagar, mover o conteúdo para outra, escolher os itens)",
+            "Seleção de várias obras também no tema Neo; trocar categorias de várias obras de uma vez nos dois temas",
+            "Ajustes no estilo da tela \"Mais\" do Aniyomi, com a logo no topo (nos dois temas)",
+            "Tema Aniteca: tela do item no estilo do Aniyomi (capa desfocada ao fundo, ações, tags, lista de episódios/capítulos e botão Iniciar)",
+            "Importar do Aniyomi: as obras sem fonte entram como pendentes (com capa e nome) e são ligadas sozinhas quando você cadastra o site"),
+        changed = listOf("Biblioteca (tema Aniteca): corrigido o texto vertical embaixo das capas (o estado e os botões ficam em linhas separadas)",
+            "Remover uma fonte agora remove também os itens dela da biblioteca e apaga o que estava baixado",
+            "Melhoria de imagem: nada fica abaixo de 750p (lado menor), a não ser que o conteúdo já esteja irreconhecível",
+            "Downloads: 3 por vez em fila, até 12 tentativas, Wi-Fi mantido ligado e mais tempo de espera para arquivos grandes",
+            "Desempenho com milhares de itens: a biblioteca é gravada em segundo plano e o agrupamento de semelhantes roda fora da tela"),
+        removed = emptyList()),
     Version("0.14.0",
         added = listOf("Busca: quando um resultado é uma coleção (tag, categoria, série, artista), ele abre só o que está dentro dela, na própria busca",
             "Busca (nos dois temas): os filtros ficaram num botão ao lado da barra de pesquisa, que agora ocupa quase toda a largura",

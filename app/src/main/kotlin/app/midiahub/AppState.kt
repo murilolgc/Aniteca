@@ -12,7 +12,7 @@ class QualityReq(val items: List<Item>)
 /** Endereços de sites de quadrinhos que são listas de OUTRAS obras (tag, categoria, série, artista...), não uma obra. */
 val collectionUrl = Regex("/(tags?|categor(?:y|ies)|artists?|groups?|parod(?:y|ies)|characters?|series|collections?|genres?|labels?|circles?)/", RegexOption.IGNORE_CASE)
 
-class PickerReq(val initial: List<String>, val onDone: (List<String>) -> Unit)
+class PickerReq(val initial: List<String>, val kind: Kind? = null, val onDone: (List<String>) -> Unit)   // kind: só mostra as categorias desse tipo
 
 /** Um bloco de recomendação: itens da MESMA fonte com as mesmas tags do que você viu. */
 class RecGroup(val source: Source, val reason: String, val hits: List<Hit>)
@@ -90,6 +90,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val live = DownloadCenter.running
         backend.mutate { l -> if (l.items.none { it.dlStatus == "RUN" && it.pageUrl !in live }) l
             else l.copy(items = l.items.map { if (it.dlStatus == "RUN" && it.pageUrl !in live) it.copy(dlStatus = "INT") else it }) }
+        backend.mutate { l -> l.assignCatKinds() }
         if (backend.loggedIn()) { doSync(); if (nick == null) nick = backend.cloudLoadNick() }; checkUpdate(false)
     }
 
@@ -198,6 +199,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             if (tpl == null) warn("Não achei a busca automática desse site. Cole a URL de busca com {q}, ex.: https://site.com/?s={q}")
             if (user.isNotBlank() && pass.isNotBlank()) { warn(backend.login(src, user.trim(), pass)); loginTick++ }
             busy = false
+            if (aniEntries.isNotEmpty()) applyAniyomi()   // itens que estavam esperando essa fonte (importação do Aniyomi) passam a abrir
         }
     }
     /** Edita nome, link, tipo (null = detectar) e se é conteúdo adulto de uma fonte já cadastrada. */
@@ -225,7 +227,50 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         items = l.items.map { if (it.sourceUrl == s.baseUrl) it.copy(kind = k, updatedMs = backend.nowMs()) else it }) }
     fun setSourceBrowser(s: Source) = mutate(sync = false) { l -> l.copy(sources = l.sources.map { if (it.baseUrl == s.baseUrl) it.copy(browserSearch = !it.browserSearch) else it }) }
     fun toggleSourceAdult(s: Source) = mutate { l -> l.copy(sources = l.sources.map { if (it.baseUrl == s.baseUrl) it.copy(adult = !it.adult) else it }) }
-    fun removeSource(s: Source) = mutate { l -> l.copy(sources = l.sources.filter { it.baseUrl != s.baseUrl }, pendingDeletes = l.pendingDeletes + "sources|${s.baseUrl}") }
+    /** Quantos itens da biblioteca vêm dessa fonte e quantos deles estão baixados (para avisar antes de remover). */
+    fun sourceFootprint(s: Source): Pair<Int, Int> { val l = lib.items.filter { it.sourceUrl == s.baseUrl }; return l.size to l.count { it.localPath != null } }
+    /** Remove a fonte E tudo que veio dela: itens da biblioteca, progresso e os arquivos baixados (apagados do celular). */
+    fun removeSource(s: Source) {
+        val victims = lib.items.filter { it.sourceUrl == s.baseUrl }
+        val urls = victims.map { it.pageUrl }.toHashSet()
+        victims.forEach { if (it.pageUrl in downloading) DownloadCenter.cancel(backend, it) }
+        scope.launch {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { victims.forEach { i -> i.localPath?.let { backend.deleteLocal(it) }; try { backend.discardDownload(i) } catch (e: Exception) { } } }
+            backend.mutate { l -> l.copy(
+                sources = l.sources.filter { it.baseUrl != s.baseUrl },
+                items = l.items.filter { it.pageUrl !in urls },
+                progress = l.progress.filter { it.pageUrl !in urls && it.parent !in urls },
+                pendingDeletes = l.pendingDeletes + "sources|${s.baseUrl}" + urls.map { "items|$it" }) }
+            dirty = true; scheduleSync()
+            if (victims.isNotEmpty()) toast = "Fonte removida com ${victims.size} item(ns)" + (victims.count { it.localPath != null }.let { if (it > 0) " ($it baixado(s) apagado(s))" else "" })
+        }
+    }
+    /** Descobre o tipo (vídeo, quadrinho ou imagem) olhando os primeiros resultados do site. */
+    fun detectKind(s: Source) {
+        scope.launch {
+            toast = "Analisando ${s.name}…"
+            val an = try { backend.analyze(s.baseUrl) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Analysis(null, false) }
+            val k = an.kind
+            if (k == null) toast = "Não consegui descobrir o tipo de ${s.name}. Escolha você mesmo nos botões."
+            else { setSourceKind(s, k); toast = "${s.name}: ${kindName(k)} ✓" }
+        }
+    }
+
+    // ---- uma busca por vez: começar outra cancela a anterior (e o "carregar mais" dela) de vez ----
+    private var searchJob: Job? = null
+    private var moreJob: Job? = null
+    private var searchGen = 0
+    var doneSources by mutableStateOf<Set<String>>(emptySet())            // fontes que já terminaram a busca atual (com ou sem resultado)
+    var searchedSources by mutableStateOf<List<Source>>(emptyList())      // fontes que estão sendo pesquisadas agora (aparecem como linhas, mesmo sem resultado)
+    private fun startSearch(block: suspend () -> Unit) {
+        searchJob?.cancel(); moreJob?.cancel(); loadingMore = false
+        val my = ++searchGen
+        doneSources = emptySet(); searchedSources = emptyList()
+        searchJob = scope.launch {
+            busy = true
+            try { block() } finally { if (my == searchGen) busy = false }
+        }
+    }
 
     private val cursors = mutableMapOf<String, String>()   // fonte -> endereço da próxima página
     private var curQuery: String? = null
@@ -255,17 +300,18 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         return out
     }
 
-    fun search(q: String, kind: Kind?, only: Set<String> = emptySet()) {   // only vazio = todas as fontes
-        scope.launch {
+    fun search(q: String, kind: Kind?, only: Set<String> = emptySet()) {   // only vazio = todas as fontes (do tipo escolhido)
+        startSearch {
             busy = true; results = emptyList(); cursors.clear(); taxHits.clear(); taxOpened.clear(); curQuery = q; pagesLoaded = 0; searchInfo = ""; strictMode = lib.settings.filterByName; resetRows()
-            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (only.isEmpty() || it.baseUrl in only) }
+            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.kind == kind) && (only.isEmpty() || it.baseUrl in only) }
+            searchedSources = pool
             catMatches = pool.flatMap { s -> s.cats.filter { it.name.contains(q, true) }.map { s to it } }
             resultsLabel = "Resultados para \"$q\""
             val raw = mutableListOf<Pair<Source, Hit>>()
             val learned = mutableMapOf<String, String>()
             val info = mutableListOf<String>()
             for (s in pool) {
-                if (!verify(s)) continue
+                if (!verify(s)) { doneSources = doneSources + s.baseUrl; continue }
                 try {
                     searchInfo = "Pesquisando em ${s.name}…"
                     val o = backend.search(s, q); val p = o.page
@@ -278,7 +324,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                     info += "${s.name}: ${good.size}" + (if (good.size < all.size) " (${all.size - good.size} sem miniatura)" else "")
                     if (o.template != null && o.template != s.searchTemplate) learned[s.baseUrl] = o.template
                 }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { warn("Falha ao buscar em ${s.name}: ${e.message}"); info += "${s.name}: erro" }
+                doneSources = doneSources + s.baseUrl
             }
             searchInfo = (if (info.isEmpty()) "" else "Buscado em " + info.joinToString(" · ")) + (if (taxOpened.isEmpty()) "" else " · Abri a categoria: " + taxOpened.distinct().joinToString(", "))
             if (learned.isNotEmpty()) backend.mutate { l -> l.copy(sources = l.sources.map { src -> learned[src.baseUrl]?.let { t -> src.copy(searchTemplate = t) } ?: src }) }
@@ -310,11 +358,12 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     fun browse(s: Source, c: SiteCat) {
-        scope.launch {
+        startSearch {
             busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); resetRows()
             resultsLabel = "📂 ${c.name} — ${s.name}"
             if (verify(s)) {
                 try { val p = backend.browse(c.url); results = vetted(backend.guard(p.hits, s.baseUrl), s.baseUrl, true).map { s to it }; p.next?.let { cursors[s.baseUrl] = it } }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { warn("Falha ao abrir a categoria: ${e.message}") }
             }
             busy = false
@@ -325,7 +374,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     /** O resultado aberto era uma coleção (tag, categoria, série...): mostra na busca só as obras que estão dentro dela. */
     fun openCollection(from: Item, p: PageResult) {
         val s = lib.sources.firstOrNull { it.baseUrl == from.sourceUrl } ?: return
-        scope.launch {
+        startSearch {
             busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); resetRows()
             resultsLabel = "📂 ${from.title} — ${s.name}"
             results = vetted(backend.guard(p.hits, s.baseUrl), s.baseUrl, true).map { s to it }
@@ -338,7 +387,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun loadMore(only: String? = null) {   // only = baseUrl: carrega só as páginas dessa fonte (roleta ou tela ampliada)
         if (busy || loadingMore || cursors.isEmpty()) return
         if (only != null && cursors.keys.none { it.substringBefore(TAX) == only }) return
-        scope.launch {
+        moreJob = scope.launch {
             loadingMore = true
             val q = curQuery; val strict = strictMode
             val known = results.map { it.second.pageUrl }.toMutableSet()
@@ -363,6 +412,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                         visibleNew += keep.count { (showAdult || !it.adult) && (kf == null || effKind(s, it) == kf) }
                         val nx = p.next
                         if (nx != null && nx != url && newHits.isNotEmpty()) cursors[base] = nx else cursors.remove(base)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e
                     } catch (e: Exception) { cursors.remove(base) }
                 }
             }
@@ -451,7 +501,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             if (only == null) checking = true
             try {
                 val now = backend.nowMs()
-                val targets = only ?: lib.items.filter { lib.visible(it) && now - it.checkedMs > 6 * 3600_000L }.sortedBy { it.checkedMs }.take(25)
+                val targets = only ?: lib.items.filter { lib.visible(it) && !it.pageUrl.startsWith("aniyomi://") && now - it.checkedMs > 6 * 3600_000L }.sortedBy { it.checkedMs }.take(25)
                 if (targets.isEmpty()) return@launch
                 val res = java.util.concurrent.ConcurrentHashMap<String, Int>()
                 val gate = Semaphore(3)
@@ -510,7 +560,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val n = new.trim(); if (n.isEmpty()) return false
         if (n != old && lib.categories.any { it.name == n }) { warn("Já existe uma categoria chamada \"$n\"."); return false }
         mutate { l -> l.copy(
-            categories = l.categories.map { if (it.name == old) Category(n, nsfw) else it },
+            categories = l.categories.map { if (it.name == old) it.copy(name = n, nsfw = nsfw) else it },
             items = l.items.map { if (old in it.categories && n != old) it.copy(categories = it.categories.map { c -> if (c == old) n else c }.distinct(), updatedMs = backend.nowMs()) else it },
             pendingDeletes = if (n != old) l.pendingDeletes + "categories|$old" else l.pendingDeletes) }
         return true
@@ -527,9 +577,17 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
     fun confirmQuality(maxHeight: Int) { val r = qualityReq ?: return; qualityReq = null; downloadMany(r.items, maxHeight) }
 
+    private var dlFails = 0
+    /** Mostra só os 3 primeiros erros por rodada (com milhares de downloads, uma janela por erro travava o app). */
+    private fun dlWarn(item: Item, msg: String) {
+        dlFails++
+        if (dlFails <= 3) warn("Download interrompido: \"${item.title}\" — $msg\nO botão ficou azul: toque nele para retomar.")
+        else if (dlFails == 4) toast = "Vários downloads foram interrompidos. Os botões azuis retomam de onde pararam."
+    }
     fun download(item: Item, maxHeight: Int = 0) {
         if (item.pageUrl in downloading) return
-        DownloadCenter.start(backend, item, maxHeight) { msg -> warn("Download interrompido: \"${item.title}\" — $msg\nO botão ficou azul: toque nele para retomar.") }
+        if (downloading.isEmpty()) dlFails = 0
+        DownloadCenter.startMany(backend, listOf(item), maxHeight) { i, m -> dlWarn(i, m) }
     }
     /** Botão azul (interrompido): retoma do ponto onde parou, na mesma qualidade. */
     fun resumeDownload(item: Item) = download(item, item.dlHeight)
@@ -540,7 +598,10 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val now = backend.nowMs()
         mutate { l -> val have = l.items.map { it.pageUrl }.toSet()
             l.copy(items = l.items + items.filter { it.pageUrl !in have }.map { it.copy(updatedMs = now, addedMs = now) }) }
-        items.filter { it.localPath == null }.forEach { download(it, maxHeight) }
+        val todo = items.filter { it.localPath == null && it.pageUrl !in downloading }
+        if (todo.isEmpty()) return
+        if (downloading.isEmpty()) dlFails = 0
+        DownloadCenter.startMany(backend, todo, maxHeight) { i, m -> dlWarn(i, m) }
     }
     /** Apaga só a mídia baixada; o link continua na biblioteca. */
     fun deleteDownload(item: Item) {
@@ -558,10 +619,46 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         l.copy(sources = l.sources.map { if (it.baseUrl == s.baseUrl) it.copy(favorite = !it.favorite) else it }) }
     fun toggleItemAdult(item: Item) = mutate { l ->
         l.copy(items = l.items.map { if (it.pageUrl == item.pageUrl) it.copy(adult = !it.adult, updatedMs = backend.nowMs()) else it }) }
-    fun addCategory(name: String, nsfw: Boolean) {
+    fun addCategory(name: String, nsfw: Boolean, kind: Kind? = null) {
         val n = name.trim(); if (n.isEmpty()) return
-        mutate { l -> if (l.categories.any { it.name == n }) l else l.copy(categories = l.categories + Category(n, nsfw)) }
+        mutate { l -> if (l.categories.any { it.name == n }) l else l.copy(categories = l.categories + Category(n, nsfw, kind)) }
     }
+    fun setCategoryKind(name: String, kind: Kind?) = mutate { l -> l.copy(categories = l.categories.map { if (it.name == name) it.copy(kind = kind) else it }) }
+    /** Passa todos os itens da categoria [from] para [to] (e, se pedido, apaga [from]). */
+    fun moveCategoryItems(from: String, to: String, deleteFrom: Boolean) {
+        if (from == to) return
+        val now = backend.nowMs()
+        mutate { l -> l.copy(
+            items = l.items.map { if (from in it.categories) it.copy(categories = (it.categories - from + to).distinct(), updatedMs = now) else it },
+            categories = if (deleteFrom) l.categories.filter { it.name != from } else l.categories,
+            pendingDeletes = if (deleteFrom) l.pendingDeletes + "categories|$from" else l.pendingDeletes) }
+    }
+    /** Define exatamente quais itens (do tipo da categoria) estão em [name]: marca os de [members] e desmarca os outros. */
+    fun setCategoryMembers(name: String, kind: Kind, members: Set<String>) {
+        val now = backend.nowMs()
+        mutate { l -> l.copy(items = l.items.map { i ->
+            if (i.kind != kind) i
+            else { val has = name in i.categories; val want = i.pageUrl in members
+                if (has == want) i else i.copy(categories = if (want) (i.categories + name).distinct() else i.categories - name, updatedMs = now) } }) }
+    }
+    /** Várias obras de uma vez: tira [remove] e põe [add] nas categorias de cada uma (as outras categorias ficam como estavam). */
+    fun setCategoriesBulk(urls: Set<String>, remove: Set<String>, add: List<String>) {
+        val now = backend.nowMs()
+        mutate { l -> l.copy(items = l.items.map { i -> if (i.pageUrl !in urls) i else i.copy(categories = (i.categories.filter { it !in remove } + add).distinct(), updatedMs = now) }) }
+    }
+    fun removeItems(items: List<Item>) {
+        val urls = items.map { it.pageUrl }.toHashSet()
+        items.forEach { if (it.pageUrl in downloading) DownloadCenter.cancel(backend, it) }
+        scope.launch {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { items.forEach { i -> i.localPath?.let { backend.deleteLocal(it) } } }
+            backend.mutate { l -> l.copy(items = l.items.filter { it.pageUrl !in urls }, pendingDeletes = l.pendingDeletes + urls.map { "items|$it" }) }
+            dirty = true; scheduleSync()
+        }
+    }
+    fun setDoneMany(urls: Set<String>, done: Boolean) = mutate { l ->
+        val now = backend.nowMs(); val byUrl = l.progress.associateBy { it.pageUrl }
+        val upd = urls.map { u -> val old = byUrl[u] ?: Progress(u); old.copy(done = done, updatedMs = now, positionMs = if (done) old.positionMs else 0L, pageIndex = if (done) old.pageIndex else 0) }
+        l.copy(progress = l.progress.filter { it.pageUrl !in urls } + upd) }
     fun deleteCategory(name: String) = mutate { l -> l.copy(
         categories = l.categories.filter { it.name != name },
         items = l.items.map { if (name in it.categories) it.copy(categories = it.categories - name, updatedMs = backend.nowMs()) else it },
@@ -719,42 +816,71 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             applyAniyomi()
         }
     }
-    /** Adiciona à biblioteca as obras do backup cuja fonte existe aqui; as outras ficam na lista do que falta. Pode ser repetido sem duplicar. */
+    private fun aniPendingUrl(e: AniEntry): String =
+        if (e.url.startsWith("http")) e.url else "aniyomi://" + Aniyomi.key(e.sourceName) + "/" + e.url.trimStart('/')
+    /**
+     * Adiciona à biblioteca TODAS as obras do backup. As que têm fonte aqui entram normais; as que não têm entram como "pendentes"
+     * (aparecem com capa e nome, mas só abrem depois que a fonte for cadastrada). Ao cadastrar a fonte, elas são ligadas sozinhas.
+     * Pode ser repetido sem duplicar.
+     */
     fun applyAniyomi() {
         scope.launch {
             val entries = aniEntries; if (entries.isEmpty()) return@launch
             val now = backend.nowMs()
-            var added = 0; var already = 0; val missing = ArrayList<AniEntry>()
+            var added = 0; var already = 0; var relinked = 0; val missing = ArrayList<AniEntry>()
             backend.mutate { l ->
-                added = 0; already = 0; missing.clear()
-                val have = l.items.map { Aniyomi.urlKey(it.pageUrl) }.toHashSet()
-                val fresh = ArrayList<Item>(); val newCats = LinkedHashSet<String>()
+                added = 0; already = 0; relinked = 0; missing.clear()
+                val byKey = HashMap<String, Int>()
+                l.items.forEachIndexed { idx, it -> byKey[Aniyomi.urlKey(it.pageUrl)] = idx }
+                val items = l.items.toMutableList(); val fresh = ArrayList<Item>(); val newCats = LinkedHashSet<String>()
+                val gone = HashSet<Int>()
                 for (e in entries) {
+                    if (e.url.isBlank()) { missing += e; continue }
                     val s = Aniyomi.findSource(l.sources, e.sourceName)
-                    if (s == null || e.url.isBlank()) { missing += e; continue }
-                    val pageUrl = Aniyomi.pageUrl(s, e.url)
-                    if (!have.add(Aniyomi.urlKey(pageUrl))) { already++; continue }
+                    val pend = aniPendingUrl(e); val pendKey = Aniyomi.urlKey(pend)
+                    if (s == null) {
+                        missing += e
+                        if (byKey.containsKey(pendKey)) { already++; continue }
+                        val adult = l.settings.autoDetect && Nsfw.detect(pend, e.title)
+                        fresh += Item(pend, "aniyomi:" + e.sourceName, e.title, e.thumb, e.kind, adult, updatedMs = now, addedMs = now, categories = e.categories, author = e.author)
+                        byKey[pendKey] = -1; newCats.addAll(e.categories); added++
+                        continue
+                    }
+                    val pageUrl = Aniyomi.pageUrl(s, e.url); val realKey = Aniyomi.urlKey(pageUrl)
+                    val pi = byKey[pendKey]
+                    if (pi != null && pi >= 0 && pendKey != realKey) {      // estava pendente: liga à fonte recém-cadastrada
+                        if (byKey.containsKey(realKey)) gone += pi
+                        else { items[pi] = items[pi].copy(pageUrl = pageUrl, sourceUrl = s.baseUrl, updatedMs = now); byKey[realKey] = pi }
+                        relinked++; continue
+                    }
+                    if (byKey.containsKey(realKey)) { already++; continue }
                     val adult = s.adult || (l.settings.autoDetect && Nsfw.detect(pageUrl, e.title))
                     fresh += Item(pageUrl, s.baseUrl, e.title, e.thumb, e.kind, adult, updatedMs = now, addedMs = now, categories = e.categories, author = e.author)
-                    newCats.addAll(e.categories); added++
+                    byKey[realKey] = -1; newCats.addAll(e.categories); added++
                 }
-                l.copy(items = l.items + fresh, categories = l.categories + newCats.filter { n -> l.categories.none { it.name == n } }.map { Category(it) })
+                val kept = if (gone.isEmpty()) items else items.filterIndexed { i, _ -> i !in gone }
+                // categorias novas já nascem com o tipo das obras que vieram nelas
+                val catKind = HashMap<String, Kind?>()
+                for (i in fresh) for (c in i.categories) { val k = catKind[c]; catKind[c] = if (catKind.containsKey(c) && k != i.kind) null else i.kind }
+                val addCats = newCats.filter { n -> l.categories.none { it.name == n } }.map { Category(it, false, catKind[it]) }
+                l.copy(items = kept + fresh, categories = l.categories + addCats)
             }
             aniReport = AniReport(added, already, missing.toList())
-            if (added > 0) { dirty = true; scheduleSync(); toast = "$added obra(s) importada(s) ✓" }
+            if (added > 0 || relinked > 0) { dirty = true; scheduleSync(); toast = (if (added > 0) "$added obra(s) importada(s)" else "") + (if (added > 0 && relinked > 0) " · " else "") + (if (relinked > 0) "$relinked ligada(s) à fonte" else "") + " ✓" }
         }
     }
 
     /** Pesquisa só por TAG: acha, em cada fonte, a tag com esse nome (as do menu do site e as que o app já viu nos itens) e lista o que tem nela. */
-    fun searchTag(q: String, only: Set<String>) {
-        scope.launch {
+    fun searchTag(q: String, only: Set<String>, kind: Kind? = null) {
+        startSearch {
             busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); searchInfo = ""; resetRows()
             resultsLabel = "🏷 Tag \"$q\""
-            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (only.isEmpty() || it.baseUrl in only) }
+            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.kind == kind) && (only.isEmpty() || it.baseUrl in only) }
+            searchedSources = pool
             val nq = tagKey(q)
             val out = mutableListOf<Pair<Source, Hit>>(); val info = mutableListOf<String>()
             for (s in pool) {
-                if (!verify(s)) continue
+                if (!verify(s)) { doneSources = doneSources + s.baseUrl; continue }
                 var cats = s.cats
                 if (cats.isEmpty()) {
                     cats = try { backend.discoverCategories(s.baseUrl) } catch (e: Exception) { emptyList() }
@@ -764,7 +890,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                     .filter { it.url.isNotBlank() }.map { SiteCat(it.name, it.url) }
                 val all = (cats + known).distinctBy { it.url }
                 val m = all.filter { tagKey(it.name) == nq }.ifEmpty { all.filter { nq.isNotEmpty() && tagKey(it.name).contains(nq) } }.take(2)
-                if (m.isEmpty()) { info += "${s.name}: sem essa tag"; continue }
+                if (m.isEmpty()) { info += "${s.name}: sem essa tag"; doneSources = doneSources + s.baseUrl; continue }
                 searchInfo = "Pesquisando a tag em ${s.name}…"
                 for (c in m) try {
                     val p = backend.browse(c.url)
@@ -773,6 +899,8 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                     out += g.filter { it.pageUrl !in seenUrls }.map { s to it }
                     p.next?.let { if (!cursors.containsKey(s.baseUrl)) cursors[s.baseUrl] = it }
                     info += "${s.name}: ${g.size} (${c.name})"
+                    doneSources = doneSources + s.baseUrl
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e
                 } catch (e: Exception) { info += "${s.name}: erro" }
                 results = out.toList()
             }

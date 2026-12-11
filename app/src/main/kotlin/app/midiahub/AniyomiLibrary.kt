@@ -47,7 +47,6 @@ import androidx.compose.ui.unit.sp
     val kinds = listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE); val titles = listOf("Vídeos", "Quadrinhos", "Imagens")
     var libQ by remember { mutableStateOf("") }; var searching by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var typeMenu by remember { mutableStateOf(false) }
-    var confirmDel by remember { mutableStateOf(false) }
     var favOnly by remember { mutableStateOf(false) }; var newOnly by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(emptyList<String>()) }
     val selected = remember { mutableStateListOf<String>() }
@@ -56,15 +55,10 @@ import androidx.compose.ui.unit.sp
     LaunchedEffect(type) { selected.clear() }
     PlatformBackHandler(selected.isNotEmpty() || searching) { if (selected.isNotEmpty()) selected.clear() else { searching = false; libQ = "" } }
     val filtersOn = lib.settings.libraryDl != "ALL" || favOnly || newOnly
-    val chosen = lib.items.filter { it.pageUrl in selected }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            if (selected.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ selected.clear() }) { Text("✕", fontSize = 20.sp) }
-                Text("${selected.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton({ selected.clear(); selected.addAll(visible) }) { Text("☑", fontSize = 22.sp) }
-                IconButton({ val rest = visible.filter { it !in selected }; selected.clear(); selected.addAll(rest) }) { Text("⇄", fontSize = 22.sp) }
-            } else if (searching) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selected.isNotEmpty()) SelectionHeader(selected, visible)
+            else if (searching) Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ searching = false; libQ = "" }) { Text("←", fontSize = 22.sp) }
                 AutoCompleteField(libQ, { libQ = it }, libPool, Modifier.weight(1f), placeholder = { Text("Pesquisar…") },
                     trailing = { if (libQ.isNotEmpty()) TextButton({ libQ = "" }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") } })
@@ -91,21 +85,8 @@ import androidx.compose.ui.unit.sp
                 LibraryTab(st, lib, kinds[type], false, cl, libQ, selected, favOnly, newOnly) { visible = it }
             }
         }
-        if (selected.isNotEmpty()) Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)) {
-            Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ st.picker = PickerReq(emptyList()) { c -> chosen.forEach { st.setCategories(it, c) }; selected.clear() } }) { Text("🏷", fontSize = 22.sp) }
-                IconButton({ chosen.forEach { st.setDone(it.pageUrl, true) }; selected.clear() }) { Text("✓", fontSize = 24.sp, color = MaterialTheme.colorScheme.primary) }
-                IconButton({ chosen.forEach { st.setDone(it.pageUrl, false) }; selected.clear() }) { Text("○", fontSize = 24.sp) }
-                IconButton({ chosen.filter { it.localPath == null }.forEach { st.download(it) }; selected.clear() }) { Text("⬇", fontSize = 22.sp) }
-                IconButton({ confirmDel = true }) { Text("🗑", fontSize = 22.sp) }
-            }
-        }
+        if (selected.isNotEmpty()) SelectionBar(st, lib, selected, kinds[type], Modifier.align(Alignment.BottomCenter))
     }
-    if (confirmDel) AlertDialog({ confirmDel = false }, title = { Text("Remover da biblioteca?") },
-        text = { Text("${selected.size} item(ns) serão removidos da biblioteca.") },
-        confirmButton = { TextButton({ chosen.forEach { st.removeItem(it) }; selected.clear(); confirmDel = false }) { Text("Remover") } },
-        dismissButton = { TextButton({ confirmDel = false }) { Text("Cancelar") } })
     if (sheet) ModalBottomSheet({ sheet = false }) {
         var tabIdx by remember { mutableStateOf(0) }
         TabRow(selectedTabIndex = tabIdx) { listOf("Filtrar", "Ordenar", "Visualizar").forEachIndexed { i, t -> Tab(tabIdx == i, { tabIdx = i }, text = { Text(t) }) } }

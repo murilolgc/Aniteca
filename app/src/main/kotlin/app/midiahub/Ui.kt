@@ -72,7 +72,12 @@ import kotlinx.coroutines.launch
     var tab by remember { mutableStateOf(0) }
     LaunchedEffect(st.goTab) { st.goTab?.let { tab = it; st.goTab = null } }
     var ageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val clusters = remember(lib.items, lib.settings.groupSimilar) { if (lib.settings.groupSimilar) Similar.cluster(lib.items) else emptyMap() }   // mini IA: grupos por nome e capa
+    // mini IA: grupos por nome e capa. Roda em segundo plano e só de novo quando nome/capa/lista mudam (baixar algo não refaz a conta)
+    val simItems = lib.items
+    val simKey = remember(simItems) { simItems.fold(7) { h, i -> 31 * h + i.pageUrl.hashCode() + 17 * i.title.hashCode() + i.thumbHash.hashCode() } }
+    val clusters by produceState(emptyMap<String, String>(), simKey, lib.settings.groupSimilar) {
+        value = if (lib.settings.groupSimilar) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Similar.cluster(simItems) } else emptyMap()
+    }
     LaunchedEffect(st.toast) { if (st.toast != null) { delay(3500); st.toast = null } }
     LaunchedEffect(Unit) { st.startup() }
     LaunchedEffect(lib.settings.guardStrict) { NsfwGuard.strict = lib.settings.guardStrict }
@@ -177,17 +182,28 @@ import kotlinx.coroutines.launch
 @Composable fun SourcesTab(st: AppState, lib: Library) {
     var url by remember { mutableStateOf("") }; var name by remember { mutableStateOf("") }
     var edit by remember { mutableStateOf<Source?>(null) }
+    var removeAsk by remember { mutableStateOf<Source?>(null) }
+    var newKind by remember { mutableStateOf<Kind?>(null) }   // null = o app descobre sozinho olhando os primeiros resultados do site
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Link do site (ou URL de busca com {q})") }, singleLine = true)
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nome (opcional)") }, singleLine = true)
-            Button({ if (url.isNotBlank()) { st.addSource(name, url, null, false, ""); url = ""; name = "" } }, enabled = !st.busy) {
+            Text("Tipo do site:", style = MaterialTheme.typography.labelMedium)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Chip(newKind == null, "Automático") { newKind = null }
+                listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE).forEach { k -> Chip(newKind == k, kindLabel(k)) { newKind = k } }
+            }
+            Button({ if (url.isNotBlank()) { st.addSource(name, url, newKind, false, ""); url = ""; name = "" } }, enabled = !st.busy) {
                 Text(if (st.busy) "Analisando…" else "Adicionar fonte") }
         } }
         items(lib.sources.filter { lib.settings.showAdult || !it.adult }, key = { it.baseUrl }) { s ->
             Column {
                 ListItem(colors = liClear(), headlineContent = { Text((if (s.favorite) "★ " else "") + s.name) },
-                    supportingContent = { Text("${s.status} ${s.note}\n${s.baseUrl}\n📂 ${s.cats.size} categoria(s) do site") })
+                    supportingContent = { Text("Tipo: ${kindLabel(s.kind)}\n${s.status} ${s.note}\n${s.baseUrl}\n📂 ${s.cats.size} categoria(s) do site") })
+                FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE).forEach { k -> Chip(s.kind == k, kindLabel(k)) { st.setSourceKind(s, k) } }
+                    AssistChip({ st.detectKind(s) }, { Text("🔍 Detectar") })
+                }
                 FlowRow { TextButton({ st.toggleSourceFavorite(s) }) { Text(if (s.favorite) "★ Favorita" else "☆ Favoritar") }
                     TextButton({ st.verifyAsync(s) }) { Text("↻ Verificar") }
                     TextButton({ st.loginSource = s }) { Text("🌐 Entrar") }
@@ -197,11 +213,18 @@ import kotlinx.coroutines.launch
                     ItemMenu(listOf(
                         (if (s.adult) "Tirar da área restrita" else "Mover para área restrita") to { st.toggleSourceAdult(s) },
                         (if (s.browserSearch) "Pesquisa: voltar ao modo rápido" else "Pesquisa: sempre pela barra do site") to { st.setSourceBrowser(s) }))
-                    TextButton({ st.removeSource(s) }) { Text("✖ Remover") } }
+                    TextButton({ removeAsk = s }) { Text("✖ Remover") } }
             }
         }
     }
     edit?.let { s -> EditSourceDialog(st, s) { edit = null } }
+    removeAsk?.let { s ->
+        val (n, d) = st.sourceFootprint(s)
+        AlertDialog({ removeAsk = null }, title = { Text("Remover «${s.name}»?") },
+            text = { Text(if (n == 0) "A fonte será removida." else "Os $n item(ns) da biblioteca que vieram dessa fonte também serão removidos" + (if (d > 0) ", e os $d que estão baixados serão apagados do celular." else ".")) },
+            confirmButton = { TextButton({ st.removeSource(s); removeAsk = null }) { Text("Remover") } },
+            dismissButton = { TextButton({ removeAsk = null }) { Text("Cancelar") } })
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -362,20 +385,27 @@ private fun DrawScope.drawPhoneIcon() {
     var sec by remember { mutableStateOf<String?>(null) }
     PlatformBackHandler(sec != null) { sec = null }
     when (sec) {
-        null -> LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            item { Text("Ajustes", style = MaterialTheme.typography.titleLarge) }
-            if (st.isAdmin) item { MenuRow("💡", "Ideias recebidas", "dos usuários") { sec = "ideas" } }
-            else item { MenuRow("💡", "Pedidos", "enviar ideia ao admin") { sec = "requests" } }
-            item { MenuRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
-            item { MenuRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
-            item { MenuRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Aniteca" else "Aniteca Neo") { sec = "theme" } }
-            item { MenuRow("📥", "Importar do Aniyomi", "backup .tachibk: animes e quadrinhos") { sec = "aniyomi" } }
-            item { MenuRow("🔗", "Fontes", "${lib.sources.count { lib.settings.showAdult || !it.adult }} cadastrada(s)") { sec = "sources" } }
-            item { MenuRow("☁", "Conta e nuvem", if (st.session) "Conectado: ${st.backend.email() ?: ""}" else "Sem conta") { sec = "account" } }
-            item { MenuRow("🔒", "Privacidade", "Ocultação e detecção") { sec = "adult" } }
-            item { MenuRow("🛡", "Segurança", if (st.bio) "Biometria ativada" else "Biometria desativada") { sec = "security" } }
-            item { MenuRow("🕘", "Versões", "Versão ${Config.APP_VERSION}" + (st.update?.let { " · ⬆ ${it.version} disponível" } ?: "")) { sec = "versions" } }
+        null -> LazyColumn(Modifier.fillMaxSize()) {
+            item { Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                Image(painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(112.dp)) } }
+            item { HorizontalDivider() }
+            if (st.isAdmin) item { SettingRow("💡", "Ideias recebidas", "dos usuários") { sec = "ideas" } }
+            else item { SettingRow("💡", "Pedidos", "enviar ideia ao admin") { sec = "requests" } }
+            item { SettingRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
+            item { SettingRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
+            item { HorizontalDivider() }
+            item { SettingRow("🏷", "Categorias", "organizar por vídeo, quadrinho e imagem") { sec = "categories" } }
+            item { SettingRow("🔗", "Fontes", "${lib.sources.count { lib.settings.showAdult || !it.adult }} cadastrada(s)") { sec = "sources" } }
+            item { SettingRow("📥", "Importar do Aniyomi", "backup .tachibk: animes e quadrinhos") { sec = "aniyomi" } }
+            item { HorizontalDivider() }
+            item { SettingRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Aniteca" else "Aniteca Neo") { sec = "theme" } }
+            item { SettingRow("☁", "Conta e nuvem", if (st.session) "Conectado: ${st.backend.email() ?: ""}" else "Sem conta") { sec = "account" } }
+            item { SettingRow("🔒", "Privacidade", "Ocultação e detecção") { sec = "adult" } }
+            item { SettingRow("🛡", "Segurança", if (st.bio) "Biometria ativada" else "Biometria desativada") { sec = "security" } }
+            item { HorizontalDivider() }
+            item { SettingRow("🕘", "Versões", "Versão ${Config.APP_VERSION}" + (st.update?.let { " · ⬆ ${it.version} disponível" } ?: "")) { sec = "versions" } }
         }
+        "categories" -> Column(Modifier.fillMaxSize()) { BackRow { sec = null }; Box(Modifier.weight(1f)) { CategoryOrganizer(st, lib) } }
         "theme" -> Column { BackRow { sec = null }; AppearanceSection(st, lib) }
         "aniyomi" -> Column(Modifier.fillMaxSize()) { BackRow { sec = null }; Box(Modifier.weight(1f)) { AniyomiSection(st, lib) } }
         "sources" -> Column { BackRow { sec = null }; SourcesTab(st, lib) }
@@ -388,6 +418,16 @@ private fun DrawScope.drawPhoneIcon() {
         else -> Column { BackRow { sec = null }; VersionsSection(st) }
     }
 }
+
+/** Linha dos Ajustes no estilo da tela "Mais" do Aniyomi: ícone, título e uma linha de explicação. */
+@Composable fun SettingRow(icon: String, title: String, sub: String, onClick: () -> Unit) =
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(icon, Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (sub.isNotBlank()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
+    }
 
 @Composable fun MoreMenu(label: String, onClick: () -> Unit) {
     var open by remember { mutableStateOf(false) }
@@ -631,7 +671,9 @@ private fun DrawScope.drawPhoneIcon() {
         try {
             val local = item.localPath
             val url = item.pageUrl
-            if (local != null && backend.localExists(local)) {
+            if (url.startsWith("aniyomi://")) {
+                err = "A fonte «${item.sourceUrl.removePrefix("aniyomi:")}» ainda não foi cadastrada aqui. Vá em Ajustes → Fontes, adicione o site dela e toque em \"Importar de novo\" em Ajustes → Importar do Aniyomi."
+            } else if (local != null && backend.localExists(local)) {
                 if (item.kind == Kind.VIDEO) cands = listOf(local) else pages = backend.localPages(local)
             } else if (isDirectImage(url)) pages = listOf(url)
             else {

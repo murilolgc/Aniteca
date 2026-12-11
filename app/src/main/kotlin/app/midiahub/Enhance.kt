@@ -10,6 +10,7 @@ import coil3.transform.Transformation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -19,6 +20,7 @@ import kotlin.math.sqrt
  *  2) páginas de baixa resolução são ampliadas aos poucos (passos de 1,5x) até a largura da tela;
  *  3) um filtro de nitidez só no brilho (não mexe nas cores) afina o traço, ignorando o ruído leve do JPEG.
  * Níveis (Ajustes → Aparência): OFF, AUTO (só páginas pequenas) e STRONG (amplia mais e afina todas).
+ * Em AUTO e STRONG nada fica abaixo de 750p (lado menor): menores são ampliadas até lá, exceto as irreconhecíveis (menos de 96 px).
  */
 object Enhance {
     @Volatile var level: String = "AUTO"
@@ -33,8 +35,10 @@ object Enhance {
     }
 }
 
+private const val MIN_P = 750   // piso de qualidade (lado menor, em pixels)
+
 class PageEnhance(private val level: String, private val targetW: Int) : Transformation() {
-    override val cacheKey: String = "aniteca-enhance-v1-$level-$targetW"
+    override val cacheKey: String = "aniteca-enhance-v2-$level-$targetW"
 
     override suspend fun transform(input: Bitmap, size: coil3.size.Size): Bitmap = withContext(Dispatchers.Default) {
         try { enhance(input) } catch (e: Throwable) { input }   // sem memória ou formato estranho: mostra a página original
@@ -44,11 +48,16 @@ class PageEnhance(private val level: String, private val targetW: Int) : Transfo
         val strong = level == "STRONG"
         val w = src.width; val h = src.height
         if (w < 64 || h < 64) return src
+        val shortSide = min(w, h)
+        // Piso de qualidade: o lado menor nunca fica abaixo de 750 px ("750p"). Só passa batido se o conteúdo já está irreconhecível
+        // (lado menor abaixo de 96 px, ou que precisaria ser ampliado mais de 8 vezes): ampliar isso só inventa borrão.
+        val unrecognizable = shortSide < 96 || 750f / shortSide > 8f
+        val floorF = if (shortSide < MIN_P && !unrecognizable) MIN_P.toFloat() / shortSide else 1f
         val low = w < targetW * 0.9f
-        if (!low && !strong) return src                       // página já boa: não mexe
-        // quanto ampliar
-        var f = if (low) min(targetW.toFloat() / w, if (strong) 3f else 2.5f) else 1f
-        val maxPixels = 4_000_000f
+        if (floorF == 1f && !low && !strong) return src       // página já boa (750p ou mais): não mexe
+        // quanto ampliar: o que for maior entre o piso de 750p e o ajuste à largura da tela
+        var f = max(floorF, if (low) min(targetW.toFloat() / w, if (strong) 3f else 2.5f) else 1f)
+        val maxPixels = if (floorF > 1f) 9_000_000f else 4_000_000f   // o piso de 750p tem prioridade sobre o limite normal de memória
         if (w.toFloat() * h * f * f > maxPixels) f = sqrt(maxPixels / (w.toFloat() * h))
         if (f < 1.15f) f = 1f
         val tw = (w * f).toInt(); val th = (h * f).toInt()
@@ -61,6 +70,11 @@ class PageEnhance(private val level: String, private val targetW: Int) : Transfo
             val next = Bitmap.createScaledBitmap(cur, nw, nh, true)
             if (cur !== src) cur.recycle()
             cur = next
+        }
+        // imagem muito grande depois da ampliação: só amplia (a nitidez gastaria memória demais)
+        if (cur.width.toLong() * cur.height > 5_000_000L) {
+            if (f > 1f) { val big = cur.copy(Bitmap.Config.ARGB_8888, true); if (cur !== src) cur.recycle(); if (big != null) mark(big, "Aprimorada de ${shortSide}p para ${min(big.width, big.height)}p"); return big ?: src }
+            return cur
         }
         // nitidez só no brilho
         val amount = if (strong) (if (f > 1f) 1.3f else 0.7f) else 0.85f

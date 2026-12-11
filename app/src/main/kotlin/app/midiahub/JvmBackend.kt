@@ -1,6 +1,7 @@
 package app.midiahub
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,12 +30,38 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     private val mutex = Mutex()
     private val cloud = Cloud(secrets)
 
-    override suspend fun mutate(f: (Library) -> Library): Unit = mutex.withLock {
-        val n = f(_lib.value); _lib.value = n
-        withContext(Dispatchers.IO) {
-            val tmp = File(dir, "library.json.tmp"); tmp.writeText(json.encodeToString(n))
-            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    // Antes, cada mudança regravava a biblioteca INTEIRA no disco na hora (com 3000 itens, cada download que terminava custava um arquivo de MBs).
+    // Agora a tela atualiza na hora e o arquivo é gravado em segundo plano, no máximo uma vez por segundo.
+    private val ioScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+    private val wLock = Any()
+    private var wJob: kotlinx.coroutines.Job? = null
+    private var wDirty = false
+    private fun writeNow() {
+        val n = _lib.value
+        val tmp = File(dir, "library.json.tmp"); tmp.writeText(json.encodeToString(n))
+        Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+    private fun scheduleWrite() {
+        synchronized(wLock) {
+            wDirty = true
+            if (wJob != null) return
+            wJob = ioScope.launch {
+                while (true) {
+                    kotlinx.coroutines.delay(1000)
+                    synchronized(wLock) { if (!wDirty) { wJob = null; return@launch }; wDirty = false }
+                    try { writeNow() } catch (e: Exception) { synchronized(wLock) { wDirty = true } }
+                }
+            }
         }
+    }
+    /** Grava já o que estiver pendente (ao sair do app). */
+    private fun flushWrite() {
+        val need = synchronized(wLock) { val d = wDirty; wDirty = false; d }
+        if (need) try { writeNow() } catch (e: Exception) { synchronized(wLock) { wDirty = true } }
+    }
+    override suspend fun mutate(f: (Library) -> Library): Unit = mutex.withLock {
+        _lib.value = withContext(Dispatchers.Default) { f(_lib.value) }   // a conta fica fora da thread da tela
+        scheduleWrite()
     }
     override fun nowMs() = System.currentTimeMillis()
 
@@ -114,7 +141,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         val have = if (part.exists()) part.length() else 0L
         var rq = Net.req(url, cookieFor(referer), referer)
         if (have > 0) rq = rq.newBuilder().header("Range", "bytes=$have-").build()
-        Net.http.newCall(rq).execute().use { r ->
+        Net.dlHttp.newCall(rq).execute().use { r ->
             if (r.code == 416) { part.renameTo(out); return }   // o pedaço já era o arquivo inteiro
             if (!r.isSuccessful) { if (r.code in setOf(401, 403, 408, 410, 429) || r.code >= 500) throw java.io.IOException("HTTP ${r.code}") else error("HTTP ${r.code}") }
             val body = r.body!!
@@ -196,6 +223,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun onLeave() {
         if (_lib.value.settings.adultOnStart == "HIDE" && _lib.value.settings.showAdult)
             mutate { it.copy(settings = it.settings.copy(showAdult = false)) }
+        withContext(Dispatchers.IO) { flushWrite() }
     }
     // ---- série de origem de um episódio (Central): guardada em arquivo para não procurar de novo ----
     private val serFile = File(dir, "series_cache.json")

@@ -33,7 +33,7 @@ enum class Kind { VIDEO, COMIC, IMAGE }
 /** Descrição, tags e autor lidos da página de um item. */
 data class PageDetails(val desc: String, val tags: List<Tag>, val author: String?)
 fun Item.hasNew() = baseCount > 0 && liveCount > baseCount
-@Serializable data class Category(val name: String, val nsfw: Boolean = false)
+@Serializable data class Category(val name: String, val nsfw: Boolean = false, val kind: Kind? = null)   // kind: null = vale para todos os tipos (categorias antigas)
 /** Onde você parou: minuto (vídeo) ou página (quadrinho), duração/total, se terminou, e a série/episódio a que pertence. */
 @Serializable data class Progress(val pageUrl: String, val positionMs: Long = 0, val pageIndex: Int = 0, val updatedMs: Long = 0,
     val durationMs: Long = 0, val total: Int = 0, val done: Boolean = false, val parent: String = "", val label: String = "")
@@ -88,3 +88,15 @@ fun hostKind(url: String): Kind? {
 }
 /** Tipo que vale para um resultado: o do próprio resultado; senão o da fonte (corrigido se o nome do site deixa claro que é de anime). */
 fun effKind(s: Source, h: Hit): Kind = h.kind ?: if (s.kind == Kind.COMIC && hostKind(s.baseUrl) == Kind.VIDEO) Kind.VIDEO else s.kind
+
+/** Categorias antigas (sem tipo) cujos itens são todos do mesmo tipo passam a ser dessa categoria de tipo (vídeo, quadrinho ou imagem). */
+fun Library.assignCatKinds(): Library {
+    if (categories.none { it.kind == null }) return this
+    val kindsOf = HashMap<String, MutableSet<Kind>>()
+    for (i in items) for (c in i.categories) kindsOf.getOrPut(c) { HashSet() }.add(i.kind)
+    var changed = false
+    val out = categories.map { c ->
+        val ks = kindsOf[c.name]
+        if (c.kind == null && ks != null && ks.size == 1) { changed = true; c.copy(kind = ks.first()) } else c }
+    return if (changed) copy(categories = out) else this
+}

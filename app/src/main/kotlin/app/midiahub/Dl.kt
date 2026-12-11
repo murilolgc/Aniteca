@@ -44,7 +44,7 @@ object DownloadCenter {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val runs = ConcurrentHashMap<String, Run>()
-    private val gate = Semaphore(2)
+    private val gate = Semaphore(3)
     private val lock = Any()
 
     var running by mutableStateOf<Set<String>>(emptySet())
@@ -60,25 +60,43 @@ object DownloadCenter {
     }
 
     /** Começa (ou retoma) o download de [item]. [warn] recebe a mensagem se der erro. */
-    fun start(backend: Backend, item: Item, maxHeight: Int, warn: (String) -> Unit) {
-        val url = item.pageUrl
-        val run = Run()
-        if (runs.putIfAbsent(url, run) != null) return   // já está baixando
-        mark(url, true); progress[url] = 0f
+    fun start(backend: Backend, item: Item, maxHeight: Int, warn: (String) -> Unit) = startMany(backend, listOf(item), maxHeight) { _, m -> warn(m) }
+
+    /**
+     * Enfileira vários downloads de uma vez (ex.: 3000 itens importados). Marca todos de uma vez só e liga o serviço uma vez só,
+     * em vez de mexer na tela milhares de vezes; só 3 baixam ao mesmo tempo e o resto espera na fila.
+     */
+    fun startMany(backend: Backend, items: List<Item>, maxHeight: Int, warn: (Item, String) -> Unit) {
+        val fresh = ArrayList<Pair<Item, Run>>()
+        for (i in items) { val r = Run(); if (runs.putIfAbsent(i.pageUrl, r) == null) fresh += i to r }
+        if (fresh.isEmpty()) return
+        synchronized(lock) { running = running + fresh.map { it.first.pageUrl } }
+        progress.putAll(fresh.associate { it.first.pageUrl to 0f })
         ensureService()
+        for ((item, run) in fresh) launchRun(backend, item, maxHeight, run, warn)
+    }
+
+    private fun launchRun(backend: Backend, item: Item, maxHeight: Int, run: Run, warn: (Item, String) -> Unit) {
+        val url = item.pageUrl
         scope.launch {
             var path: String? = null; var failure: String? = null
             try {
                 gate.withPermit {
                     if (run.cancelled) throw DlCancelled()
                     backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "RUN", dlHeight = maxHeight) else it }) }
-                    var attempt = 0
-                    while (true) {   // queda de conexão: espera um pouco e tenta de novo, retomando de onde parou
+                    var attempt = 0; var bestPct = -1f
+                    while (true) {   // queda de conexão: espera e tenta de novo, retomando de onde parou (até 12 vezes seguidas sem avançar)
                         try { path = backend.download(item, maxHeight) { f -> if (run.cancelled) throw DlCancelled(); progress[url] = f }; break }
-                        catch (e: java.io.IOException) { if (run.cancelled || ++attempt > 4) throw e; delay(2500L * attempt) }
+                        catch (e: java.io.IOException) {
+                            val p = progress[url] ?: 0f
+                            if (p > bestPct + 0.02f) { bestPct = p; attempt = 0 }      // andou: zera a contagem de falhas
+                            if (run.cancelled || ++attempt > 12) throw e
+                            delay(minOf(30_000L, 2000L * attempt))
+                        }
                     }
                 }
             } catch (e: DlCancelled) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { failure = e.message ?: e.javaClass.simpleName }
             val pct = progress[url] ?: 0f
             val fin = path
@@ -91,7 +109,7 @@ object DownloadCenter {
             val cur = runs[url]
             if (run.cancelled && cur == null) backend.discardDownload(item)   // cancelou: nada fica ocupando espaço
             if (cur === run || cur == null) { runs.remove(url, run); mark(url, false); progress.remove(url) }
-            if (failure != null && !run.cancelled) warn(failure + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
+            if (failure != null && !run.cancelled) warn(item, failure + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
         }
     }
 
@@ -118,6 +136,7 @@ object DownloadCenter {
 class DownloadService : Service() {
     private var job: Job? = null
     private var wl: android.os.PowerManager.WakeLock? = null
+    private var wifi: android.net.wifi.WifiManager.WifiLock? = null
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -127,6 +146,12 @@ class DownloadService : Service() {
         if (Build.VERSION.SDK_INT >= 29) startForeground(NID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NID, first)
         if (wl == null) wl = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
             .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "aniteca:download").apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
+        // sem isso o Wi-Fi "dorme" com a tela apagada e os downloads grandes param do nada
+        if (wifi == null) try {
+            @Suppress("DEPRECATION")
+            wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager)
+                .createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "aniteca:wifi").apply { setReferenceCounted(false); acquire() }
+        } catch (e: Exception) { }
         job?.cancel()
         job = CoroutineScope(Dispatchers.Main).launch {
             var idle = 0
@@ -147,7 +172,7 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
-    override fun onDestroy() { job?.cancel(); wl?.let { if (it.isHeld) it.release() }; wl = null; super.onDestroy() }
+    override fun onDestroy() { job?.cancel(); wl?.let { if (it.isHeld) it.release() }; wl = null; wifi?.let { try { if (it.isHeld) it.release() } catch (e: Exception) { } }; wifi = null; super.onDestroy() }
 
     private fun build(pct: Int, n: Int): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

@@ -138,7 +138,7 @@ fun centralCards(st: AppState, lib: Library, s: Source, hits: List<Hit>): List<C
     PosterCard(c.hit.thumb, c.hit.title, null, 130.dp, author = c.hit.author, onAuthor = copy, action = {
         if (inLib != null) Text("✓ Na biblioteca", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         else AddBar(if (c.series && effKind(c.source, c.hit) == Kind.VIDEO) "＋ Série/Anime" else "＋ Biblioteca") {
-            st.picker = PickerReq(emptyList()) { cats -> st.saveHit(c.source, c.hit, cats) }
+            st.picker = PickerReq(emptyList(), effKind(c.source, c.hit)) { cats -> st.saveHit(c.source, c.hit, cats) }
         }
     }) { st.viewing = c.open }
 }

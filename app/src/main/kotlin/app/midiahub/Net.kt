@@ -17,6 +17,8 @@ object Net {
     const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36"
     val http: OkHttpClient = OkHttpClient.Builder().followRedirects(true)
         .connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
+    /** Para baixar arquivos grandes: aguenta servidores lentos (60 s sem receber nada antes de desistir) e refaz conexões que caem. */
+    val dlHttp: OkHttpClient = http.newBuilder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
 
     fun req(url: String, cookie: String, referer: String? = null): Request =
         Request.Builder().url(url).header("User-Agent", UA).apply {
@@ -541,16 +543,16 @@ object Net {
         if (start == 0) { part.delete(); mark.delete() } else java.io.RandomAccessFile(part, "rw").use { it.setLength(bytes) }
         fun fetch(sg: Seg): ByteArray {
             var last: Exception? = null
-            repeat(3) { a ->
+            repeat(6) { a ->
                 try {
-                    var data = http.newCall(req(sg.url, cookie, referer)).execute().use { r -> if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}"); r.body!!.bytes() }
+                    var data = dlHttp.newCall(req(sg.url, cookie, referer)).execute().use { r -> if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}"); r.body!!.bytes() }
                     if (sg.key != null) {
                         val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
                         c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(sg.key, "AES"), javax.crypto.spec.IvParameterSpec(sg.iv))
                         data = c.doFinal(data)
                     }
                     return data
-                } catch (e: java.io.IOException) { last = e; Thread.sleep(700L * (a + 1)) }
+                } catch (e: java.io.IOException) { last = e; Thread.sleep(minOf(8000L, 900L * (a + 1))) }
             }
             throw last ?: java.io.IOException("Falha ao baixar um pedaço do vídeo.")
         }

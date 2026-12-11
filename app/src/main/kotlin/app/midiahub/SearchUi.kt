@@ -52,34 +52,37 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable fun SearchTab(st: AppState, lib: Library) {
-    var q by remember { mutableStateOf("") }; var kind by remember { mutableStateOf<Kind?>(null) }
+    var q by remember { mutableStateOf("") }; var kind by remember { mutableStateOf(Kind.VIDEO) }   // Anime, Mangá ou Imagem: só as fontes desse tipo entram na busca
     var showCats by remember { mutableStateOf(false) }; var catSrc by remember { mutableStateOf<String?>(null) }
-    var sel by remember { mutableStateOf<Set<String>?>(null) }   // null = usar as favoritas (ou todas, se não houver favoritas)
-    val kindScroll = rememberScrollState(); val srcScroll = rememberScrollState()
+    var pinnedOnly by remember { mutableStateOf(true) }      // 📌 Fixado = só as fontes favoritas (se não houver nenhuma, vale como "Todas")
+    var onlyResults by remember { mutableStateOf(false) }    // "Há resultados" = esconde as fontes que não devolveram nada
+    val kindScroll = rememberScrollState(); val srcScroll = rememberScrollState(); val typeScroll = rememberScrollState()
     var tagMode by remember { mutableStateOf(false) }   // pesquisar só pela TAG (gênero)
     var showFilters by remember { mutableStateOf(false) }
     val vis = lib.sources.filter { lib.settings.showAdult || !it.adult }
-    val pool = vis
+    val pool = vis.filter { it.kind == kind }
     val favs = pool.filter { it.favorite }.map { it.baseUrl }.toSet()
-    val effective: Set<String> = (sel ?: favs).filter { u -> pool.any { it.baseUrl == u } }.toSet()   // vazio = todas as fontes
+    val effective: Set<String> = if (pinnedOnly && favs.isNotEmpty()) favs else emptySet()   // vazio = todas as fontes do tipo
     val tick = st.loginTick
     val loggedPool = if (tick >= 0) pool.filter { (effective.isEmpty() || it.baseUrl in effective) && st.backend.hasCookie(it.baseUrl) } else emptyList()
-    val filtersOn = kind != null || tagMode || sel != null
+    val filtersOn = tagMode
     val grid = lib.settings.gridView
     val libUrls = remember(lib.items) { lib.items.map { it.pageUrl }.toSet() }
     // nomes para completar: pesquisas recentes, biblioteca, o que já foi aberto e o que apareceu na busca
     val suggPool = remember(lib.settings.searchHistory, lib.items, lib.seen, st.results.size) {
         (lib.settings.searchHistory + lib.items.map { it.title } + lib.seen.map { it.title } + st.results.map { it.second.title }).filter { it.isNotBlank() }.distinct() }
-    val shown = st.results.filter { (s, h) -> (lib.settings.showAdult || !h.adult) && (kind == null || effKind(s, h) == kind) }
-    val bySource = remember(shown) { shown.groupBy { it.first.baseUrl }.values.map { l -> l.first().first to l.map { it.second } } }
-    LaunchedEffect(kind) { st.kindFilter = kind }
+    val shown = st.results.filter { (s, h) -> (lib.settings.showAdult || !h.adult) && s.kind == kind }
+    val rowSrcs: List<Source> = if (st.searchedSources.isNotEmpty()) st.searchedSources.filter { it.kind == kind } else shown.map { it.first }.distinctBy { it.baseUrl }
+    val bySource = remember(shown, rowSrcs, onlyResults) {
+        val g = shown.groupBy { it.first.baseUrl }
+        rowSrcs.map { s -> s to (g[s.baseUrl]?.map { it.second } ?: emptyList()) }.filter { !onlyResults || it.second.isNotEmpty() } }
     val focus = LocalFocusManager.current
     val expanded = st.expanded
     PlatformBackHandler(expanded != null) { st.expanded = null }
     val rowsState = rememberLazyListState(st.rowsPos.first, st.rowsPos.second)
     DisposableEffect(Unit) { onDispose { st.rowsPos = rowsState.firstVisibleItemIndex to rowsState.firstVisibleItemScrollOffset } }
     val gridState = rememberLazyGridState(); val listState = rememberLazyListState()
-    val go = { if (q.isNotBlank()) { focus.clearFocus(); st.rememberQuery(q); if (tagMode) st.searchTag(q.trim(), effective) else st.search(q, kind, effective) } }
+    val go = { if (q.isNotBlank()) { focus.clearFocus(); st.rememberQuery(q); if (tagMode) st.searchTag(q.trim(), effective, kind) else st.search(q, kind, effective) } }
     // só a barra de pesquisa fica fixa; o resto recolhe ao descer depois da primeira linha e volta ao subir
     val density = LocalDensity.current
     var pinnedPx by remember { mutableStateOf(0f) }; var collPx by remember { mutableStateOf(0f) }
@@ -109,25 +112,17 @@ import kotlin.math.roundToInt
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Filtros da busca", style = MaterialTheme.typography.titleMedium)
                 Row(Modifier.horizontalScroll(kindScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Chip(kind == null, "Tudo") { kind = null }; Chip(kind == Kind.VIDEO, "Vídeos") { kind = Kind.VIDEO }
-                    Chip(kind == Kind.COMIC, "Quadrinhos") { kind = Kind.COMIC }; Chip(kind == Kind.IMAGE, "Imagens") { kind = Kind.IMAGE }
                     FilterChip(tagMode, { tagMode = !tagMode }, { Text("🏷 Buscar por tag") })
                     AssistChip({ showCats = !showCats }, { Text(if (showCats) "📂 Esconder" else "📂 Categorias" + (if (st.catMatches.isNotEmpty()) " (${st.catMatches.size})" else "")) })
                     AssistChip({ st.setFilterByName(!lib.settings.filterByName) }, { Text(if (lib.settings.filterByName) "🎯 Só nomes parecidos" else "🎯 Tudo do site") })
                     AssistChip({ st.setSearchAuthor(!lib.settings.searchAuthor) }, { Text(if (lib.settings.searchAuthor) "👤 Autor: buscando" else "👤 Autor: não") })
-                }
-                if (pool.size > 1) Row(Modifier.horizontalScroll(srcScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("🌐", Modifier.padding(start = 2.dp))
-                    if (favs.isNotEmpty()) Chip(sel == null, "★ Favoritos") { sel = null }
-                    Chip(effective.isEmpty(), "Todas") { sel = emptySet() }
-                    pool.forEach { s -> Chip(s.baseUrl in effective, s.name) { sel = if (s.baseUrl in effective) effective - s.baseUrl else effective + s.baseUrl } }
                 }
                 if (showCats) {
                     if (st.catMatches.isNotEmpty()) {
                         Text("Combinam com a busca:", style = MaterialTheme.typography.labelMedium)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { st.catMatches.forEach { (s, c) -> AssistChip({ st.browse(s, c) }, { Text("${c.name} · ${s.name}") }) } }
                     }
-                    val withCats = vis.filter { it.cats.isNotEmpty() }
+                    val withCats = pool.filter { it.cats.isNotEmpty() }
                     if (withCats.isEmpty()) Text("Nenhuma categoria ainda. Em Ajustes → Fontes, toque em 📂 Categorias na fonte.")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) { withCats.forEach { s -> Chip(catSrc == s.baseUrl, s.name) { catSrc = s.baseUrl } } }
                     withCats.firstOrNull { it.baseUrl == catSrc }?.let { s ->
@@ -140,7 +135,7 @@ import kotlin.math.roundToInt
         val topPad = with(density) { (pinnedPx + collPx).toDp() }
         if (expanded == null) {
             LazyColumn(Modifier.fillMaxSize(), state = rowsState, contentPadding = PaddingValues(top = topPad, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(bySource, key = { it.first.baseUrl }) { (s, hits) -> SourceRow(st, lib, s, hits, libUrls) }
+                items(bySource, key = { it.first.baseUrl }) { (s, hits) -> SourceRow(st, lib, s, hits, libUrls, s.baseUrl in st.doneSources) }
             }
         } else if (grid) LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), state = gridState, contentPadding = PaddingValues(top = topPad),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -163,13 +158,19 @@ import kotlin.math.roundToInt
                 }
             } else {
                 if (vis.isEmpty()) Text("Nenhuma fonte ainda. Vá em Ajustes → Fontes e adicione o link de um site.")
+                else if (pool.isEmpty()) Text("Nenhuma fonte de ${kindLabel(kind)} ainda. Em Ajustes → Fontes, escolha o tipo de cada fonte.")
                 if (st.resultsLabel.isNotBlank()) Text(st.resultsLabel, style = MaterialTheme.typography.labelLarge)
                 if (st.searchInfo.isNotBlank()) Text(st.searchInfo, style = MaterialTheme.typography.labelSmall)
-                if (!st.busy && !st.loadingMore && st.resultsLabel.isNotBlank() && shown.isEmpty()) Text("Nenhum resultado.")
+                if (!st.busy && !st.loadingMore && st.resultsLabel.isNotBlank() && bySource.isEmpty()) Text("Nenhum resultado.")
             }
         }
         // barra de pesquisa: sempre no topo
         Column(Modifier.onSizeChanged { pinnedPx = it.height.toFloat() }.background(MaterialTheme.colorScheme.background)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(typeScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE).forEach { k ->
+                    Chip(kind == k, kindLabel(k)) { if (kind != k) { kind = k; st.expanded = null; if (q.isNotBlank()) go() } }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AutoCompleteField(q, { q = it }, if (tagMode) emptyList() else suggPool, Modifier.weight(1f),
                     label = { Text(if (tagMode) "Tag (ex.: Ação)" else "Nome, autor ou categoria") }, onSearch = { go() })
@@ -177,12 +178,17 @@ import kotlin.math.roundToInt
                 Button({ go() }, Modifier.padding(start = 2.dp), enabled = !st.busy) { Text("🔎") }
             }
             if (st.busy || st.loadingMore) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (expanded == null) Row(Modifier.fillMaxWidth().horizontalScroll(srcScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Chip(pinnedOnly, "📌 Fixado") { pinnedOnly = true }
+                Chip(!pinnedOnly, "Todas") { pinnedOnly = false }
+                Chip(onlyResults, "Há resultados") { onlyResults = !onlyResults }
+            }
         }
     }
 }
 
 /** Uma linha da busca: o nome do link de origem em cima e, embaixo, os resultados numa roleta horizontal (puxe para a esquerda). */
-@Composable fun SourceRow(st: AppState, lib: Library, s: Source, hits: List<Hit>, libUrls: Set<String>) {
+@Composable fun SourceRow(st: AppState, lib: Library, s: Source, hits: List<Hit>, libUrls: Set<String>, done: Boolean = true) {
     val pos = st.rowPos[s.baseUrl]
     val state = rememberLazyListState(pos?.first ?: 0, pos?.second ?: 0)
     DisposableEffect(s.baseUrl) { onDispose { st.rowPos[s.baseUrl] = state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset } }
@@ -194,10 +200,11 @@ import kotlin.math.roundToInt
     Column {
         Row(Modifier.fillMaxWidth().clickable { st.expanded = s.baseUrl }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(s.name, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            Text("${hits.size} ›", style = MaterialTheme.typography.labelMedium)
+            Text((if (hits.isEmpty()) "" else "${hits.size} ") + "›", style = MaterialTheme.typography.labelMedium)
         }
         HorizontalDivider()
-        LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(top = 8.dp)) {
+        if (hits.isEmpty()) Text(if (done) "Sem resultados" else "Pesquisando…", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(top = 8.dp)) {
             items(hits, key = { it.pageUrl }) { h ->
                 val k = effKind(s, h)
                 HitCard(st, s, h, h.pageUrl in libUrls, lib.settings.showAdult && (h.adult || s.adult), Modifier.width(if (k == Kind.VIDEO) 190.dp else 120.dp))
@@ -217,7 +224,7 @@ import kotlin.math.roundToInt
         if (tag) NsfwTag()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(s.name, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.labelSmall)
-            TextButton({ st.picker = PickerReq(emptyList()) { c -> st.saveHit(s, h, c) } }) { Text("＋") } }
+            TextButton({ st.picker = PickerReq(emptyList(), effKind(s, h)) { c -> st.saveHit(s, h, c) } }) { Text("＋") } }
     }
 }
 
@@ -231,6 +238,6 @@ import kotlin.math.roundToInt
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(s.name + (if (inLib) " · ✓ Na biblioteca" else "")); if (tag) { Spacer(Modifier.width(6.dp)); NsfwTag() } }
             } })
         Row { TextButton({ st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), s.adult || h.adult, author = h.author ?: "") }) { Text("▶ Ver") }
-            TextButton({ st.picker = PickerReq(emptyList()) { c -> st.saveHit(s, h, c) } }) { Text("＋ Salvar") } }
+            TextButton({ st.picker = PickerReq(emptyList(), effKind(s, h)) { c -> st.saveHit(s, h, c) } }) { Text("＋ Salvar") } }
     }
 }

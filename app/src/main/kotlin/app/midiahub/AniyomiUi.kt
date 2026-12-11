@@ -32,7 +32,7 @@ import kotlinx.coroutines.launch
     val groups = rep?.missing.orEmpty().groupBy { it.kind to it.sourceName }.toList().sortedByDescending { it.second.size }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Importar do Aniyomi", style = MaterialTheme.typography.titleLarge) }
-        item { Text("Escolha o arquivo de backup do Aniyomi (.tachibk). O app lê os animes e quadrinhos e adiciona à biblioteca os que têm uma fonte aqui com o mesmo nome do site. O que não tiver fonte aparece em vermelho, para você cadastrar o site.", style = MaterialTheme.typography.bodySmall) }
+        item { Text("Escolha o arquivo de backup do Aniyomi (.tachibk). O app lê os animes e quadrinhos e coloca TODOS na biblioteca. Os que têm uma fonte aqui com o mesmo nome do site já abrem; os que não têm entram como pendentes (com capa e nome) e passam a abrir assim que você cadastrar o site deles, em vermelho abaixo.", style = MaterialTheme.typography.bodySmall) }
         item { Button({ pick.launch(arrayOf("*/*")) }) { Text("📂 Escolher o backup do Aniyomi") } }
         if (st.aniMsg.isNotBlank()) item { Text(st.aniMsg, style = MaterialTheme.typography.bodyMedium) }
         if (rep != null) {
@@ -41,11 +41,11 @@ import kotlinx.coroutines.launch
             else {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("✖ ${rep.missing.size} obra(s) sem fonte aqui", Modifier.weight(1f), color = red, fontWeight = FontWeight.Bold)
+                        Text("✖ ${rep.missing.size} obra(s) pendentes: sem fonte aqui", Modifier.weight(1f), color = red, fontWeight = FontWeight.Bold)
                         TextButton({ st.applyAniyomi() }) { Text("↻ Importar de novo") }
                     }
                 }
-                item { Text("Cole o link do site de cada fonte abaixo e toque em Adicionar fonte. Depois toque em \"Importar de novo\".", style = MaterialTheme.typography.labelMedium) }
+                item { Text("Cole o link do site de cada fonte abaixo e toque em Adicionar fonte: as obras pendentes dela são ligadas sozinhas.", style = MaterialTheme.typography.labelMedium) }
                 item { TextButton({
                     clip.setText(AnnotatedString(groups.joinToString("\n\n") { (k, l) -> "${k.second} (${if (k.first == Kind.VIDEO) "vídeo" else "quadrinho"}):\n" + l.joinToString("\n") { "- " + it.title } }))
                     st.toast = "Lista copiada ✓"

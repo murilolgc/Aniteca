@@ -50,7 +50,7 @@ import kotlin.math.roundToInt
     var adding by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Category?>(null) }
     var delAsk by remember { mutableStateOf<Category?>(null) }
-    val shownCats = lib.categories.filter { lib.settings.showAdult || !it.nsfw }
+    val shownCats = lib.categories.filter { (lib.settings.showAdult || !it.nsfw) && (req.kind == null || it.kind == null || it.kind == req.kind) }
     AlertDialog({ st.picker = null }, title = { Text("Categorias") },
         confirmButton = { TextButton({ req.onDone(sel.toList()); st.picker = null }) { Text("Salvar") } },
         dismissButton = { TextButton({ st.picker = null }) { Text("Cancelar") } },
@@ -73,7 +73,7 @@ import kotlin.math.roundToInt
             if (adding) {
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nome da nova categoria") }, singleLine = true)
                 if (lib.settings.showAdult) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(nsfw, { nsfw = it }); Text("Categoria NSFW") }
-                Button({ if (name.isNotBlank()) { val n = name.trim(); st.addCategory(n, nsfw); sel = sel + n; name = ""; nsfw = false; adding = false } }) { Text("Criar e marcar") }
+                Button({ if (name.isNotBlank()) { val n = name.trim(); st.addCategory(n, nsfw, req.kind); sel = sel + n; name = ""; nsfw = false; adding = false } }) { Text("Criar e marcar") }
             }
         } })
     renaming?.let { c -> EditCategoryDialog(st, c, { old, new -> if (old in sel) sel = sel - old + new }) { renaming = null } }

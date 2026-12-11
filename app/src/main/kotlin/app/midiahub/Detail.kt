@@ -82,8 +82,8 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
     val fav = libItem?.fav == true
     ActionTile(if (fav) "❤" else "🤍", if (fav) "Favoritado" else "Favoritar") { st.toggleFav(libItem ?: book) }
     ActionTile(if (libItem != null) "✓" else "＋", if (libItem != null) "Na biblioteca" else "Biblioteca") {
-        if (libItem != null) st.picker = PickerReq(libItem.categories) { c -> st.setCategories(libItem, c) }
-        else st.picker = PickerReq(emptyList()) { c -> st.addItem(book, c) }
+        if (libItem != null) st.picker = PickerReq(libItem.categories, libItem.kind) { c -> st.setCategories(libItem, c) }
+        else st.picker = PickerReq(emptyList(), book.kind) { c -> st.addItem(book, c) }
     }
 }
 
@@ -95,6 +95,7 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
  */
 @Composable fun SeriesDetail(st: AppState, lib: Library, book: Item, eps: List<Episode>, desc: String, tags: List<Tag>, newFrom: Int,
                              onBack: () -> Unit, onWeb: () -> Unit, open: (Episode) -> Unit) {
+    if (LocalAniyomi.current) { AniyomiDetail(st, lib, book, eps, emptyList(), desc, tags, newFrom, null, onBack, onWeb, open); return }   // tema Aniteca: tela no estilo do Aniyomi
     var sortDesc by remember { mutableStateOf(false) }
     var selMode by remember { mutableStateOf(false) }
     var chosen by remember { mutableStateOf(setOf<String>()) }
@@ -181,6 +182,7 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
  */
 @Composable fun ComicDetail(st: AppState, lib: Library, book: Item, eps: List<Episode>, pages: List<Any>, desc: String, tags: List<Tag>, newFrom: Int,
                             resume: Progress?, onBack: () -> Unit, onWeb: () -> Unit, open: (Episode) -> Unit) {
+    if (LocalAniyomi.current) { AniyomiDetail(st, lib, book, eps, pages, desc, tags, newFrom, resume, onBack, onWeb, open); return }   // tema Aniteca: tela no estilo do Aniyomi
     var tab by remember { mutableStateOf(0) }
     PlatformBackHandler(tab == 1) { tab = 0 }
     val seen = eps.mapNotNull { e -> lib.progress.firstOrNull { it.pageUrl == e.url }?.let { e to it } }
