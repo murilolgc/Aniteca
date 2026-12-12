@@ -401,6 +401,7 @@ private fun DrawScope.drawPhoneIcon() {
             item { SettingRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Aniteca" else "Aniteca Neo") { sec = "theme" } }
             item { SettingRow("☁", "Conta e nuvem", if (st.session) "Conectado: ${st.backend.email() ?: ""}" else "Sem conta") { sec = "account" } }
             item { SettingRow("🔒", "Privacidade", "Ocultação e detecção") { sec = "adult" } }
+            item { AdBlockRow(st, lib) }
             item { SettingRow("🛡", "Segurança", if (st.bio) "Biometria ativada" else "Biometria desativada") { sec = "security" } }
             item { HorizontalDivider() }
             item { SettingRow("🕘", "Versões", "Versão ${Config.APP_VERSION}" + (st.update?.let { " · ⬆ ${it.version} disponível" } ?: "")) { sec = "versions" } }
@@ -916,3 +917,15 @@ private fun DrawScope.drawPhoneIcon() {
             filterQuality = androidx.compose.ui.graphics.FilterQuality.High)
     }
 }
+
+/** Ajustes: liga/desliga o bloqueador de anúncios (busca, páginas, miniaturas, downloads e navegadores internos). */
+@Composable fun AdBlockRow(st: AppState, lib: Library) =
+    Row(Modifier.fillMaxWidth().clickable { st.setAdBlock(!lib.settings.adBlock) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("🚫", Modifier.width(40.dp), style = MaterialTheme.typography.titleLarge)
+        Column(Modifier.weight(1f)) {
+            Text("Bloqueador de anúncios", style = MaterialTheme.typography.bodyLarge)
+            Text(if (lib.settings.adBlock) "Ligado · ${AdBlock.blockedCount} bloqueado(s) desde que o app abriu" else "Desligado. Se um site parou de funcionar com ele ligado, deixe assim para testar",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+        }
+        Switch(lib.settings.adBlock, { st.setAdBlock(it) })
+    }

@@ -29,6 +29,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override val lib: StateFlow<Library> = _lib
     private val mutex = Mutex()
     private val cloud = Cloud(secrets)
+    private fun syncAdBlock(l: Library) { AdBlock.enabled = l.settings.adBlock; AdBlock.protect(l.sources.mapNotNull { host(it.baseUrl) }) }   // sites cadastrados nunca são bloqueados
+    init { syncAdBlock(_lib.value); AdBlock.start(dir) }
 
     // Antes, cada mudança regravava a biblioteca INTEIRA no disco na hora (com 3000 itens, cada download que terminava custava um arquivo de MBs).
     // Agora a tela atualiza na hora e o arquivo é gravado em segundo plano, no máximo uma vez por segundo.
@@ -61,6 +63,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     }
     override suspend fun mutate(f: (Library) -> Library): Unit = mutex.withLock {
         _lib.value = withContext(Dispatchers.Default) { f(_lib.value) }   // a conta fica fora da thread da tela
+        syncAdBlock(_lib.value)
         scheduleWrite()
     }
     override fun nowMs() = System.currentTimeMillis()

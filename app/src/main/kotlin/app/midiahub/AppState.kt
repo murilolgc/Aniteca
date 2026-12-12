@@ -688,6 +688,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun flagAdult(url: String) = mutate { l ->
         if (l.items.none { it.pageUrl == url && !it.adult }) l
         else l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(adult = true, updatedMs = backend.nowMs()) else it }) }
+    fun setAdBlock(b: Boolean) { AdBlock.enabled = b; mutate(sync = false) { it.copy(settings = it.settings.copy(adBlock = b)) } }
     fun setGuardStrict(b: Boolean) = mutate(sync = false) { it.copy(settings = it.settings.copy(guardStrict = b)) }
     fun setLibrarySort(v: String) = mutate(sync = false) { it.copy(settings = it.settings.copy(librarySort = v)) }
     /** Guarda onde você parou (minuto do vídeo ou página) e marca como concluído ao chegar ao fim. */

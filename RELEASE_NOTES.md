@@ -1,5 +1,9 @@
-Aniteca 0.16.2
+Aniteca 0.16.3
 
+- Bloqueador de anúncios em todo acesso à web do app (busca, páginas, miniaturas, downloads e navegadores internos). Interruptor em Ajustes, ligado por padrão; a lista de servidores de anúncio se atualiza sozinha uma vez por semana.
+- Busca sem resultados que são anúncio; capítulos e páginas de mangá sem blocos de anúncio.
+
+Da 0.16.2:
 - Mangá: abre "Ver mais" / "Ver tudo" / "Carregar mais" e junta todos os capítulos numa lista, como nos episódios do anime (também com capítulos de nome livre).
 - Downloads: corrigido o erro 403 (tenta outros jeitos de pedir o arquivo e lembra o que funcionou); vídeo usa o Referer certo do player; se não acha o vídeo, procura de novo e no navegador interno. Vários downloads: 2 por vez, largada escalonada.
 - Player: tudo branco e sem fundo colorido (cadeado e pausar), escurecimento preto com o nome do vídeo.

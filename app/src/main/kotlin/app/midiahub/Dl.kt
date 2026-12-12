@@ -89,6 +89,7 @@ object DownloadCenter {
                     while (true) {   // erro de rede/HTTP: espera e tenta de novo (o app troca o disfarce do pedido e procura o link do vídeo de novo)
                         try { path = backend.download(item, maxHeight) { f -> if (run.cancelled) throw DlCancelled(); progress[url] = f }; break }
                         catch (e: java.io.IOException) {
+                            if (e is AdBlock.Blocked) throw e      // endereço de anúncio: não adianta tentar de novo
                             val code = (e as? Net.HttpFail)?.code
                             val p = progress[url] ?: 0f
                             if (p > bestPct + 0.02f) { bestPct = p; attempt = 0 }      // andou: zera a contagem de falhas

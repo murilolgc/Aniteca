@@ -268,12 +268,13 @@ fun WebPage(url: String, cookie: String, modifier: Modifier = Modifier, auto: Bo
                     override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
                 }
                 webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView, u: String) { if (AdBlock.enabled) view.evaluateJavascript(AdBlock.cosmeticJs, null) }   // esconde os espaços de banner
                     // não deixa a página pular para outro site (pop-ups e redirecionamentos de anúncio)
                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                         request.isForMainFrame && request.url.host?.removePrefix("www.") != siteHost
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                         val u = request.url.toString()
-                        if (Net.isAdHost(request.url.host ?: "")) return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        AdBlock.intercept(request, siteHost)?.let { return it }
                         if (auto && streamRx.containsMatchIn(u) && !notStreamRx.containsMatchIn(u)) {
                             val ref = request.requestHeaders["Referer"] ?: url
                             main.post { if (found.none { it.url == u }) found.add(Sniffed(u, ref, CookieManager.getInstance().getCookie(u) ?: "")) }
@@ -377,7 +378,7 @@ object WebSearch {
                 override fun onPageFinished(view: WebView, u: String) { loaded.trySend(u) }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = !sameSite(request.url.host)
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    if (Net.isAdHost(request.url.host ?: "")) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
+AdBlock.intercept(request, siteHost)
             }
             wv.loadUrl(url)
             withTimeoutOrNull(20000) { loaded.receive() } ?: return@withContext null
@@ -419,7 +420,7 @@ object WebSearch {
                 override fun onPageFinished(view: WebView, url: String) { loaded.trySend(url) }
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = !sameSite(request.url.host)
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                    if (Net.isAdHost(request.url.host ?: "")) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
+AdBlock.intercept(request, siteHost)
             }
             wv.loadUrl(base)
             withTimeoutOrNull(20000) { loaded.receive() } ?: return@withContext null
@@ -481,9 +482,10 @@ object WebSearch {
                     val cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(this, true)
                     val old = st.backend.hasCookie(s.baseUrl)
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = request.isForMainFrame && AdBlock.blocksNavigation(request.url.host)
                         override fun onPageFinished(view: WebView, u: String) { cm.flush(); val c = cm.getCookie(u) ?: ""; if (c.isNotBlank()) { st.backend.setCookie(s.baseUrl, c); st.loginTick++ } }
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                            if (Net.isAdHost(request.url.host ?: "")) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) else null
+        AdBlock.intercept(request, Uri.parse(s.baseUrl).host?.removePrefix("www."))
                     }
                     loadUrl(s.baseUrl)
                 }

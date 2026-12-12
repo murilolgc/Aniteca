@@ -4,6 +4,13 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.3",
+        added = listOf("Bloqueador de anúncios em todo acesso à web do app: busca, leitura das páginas, miniaturas, downloads e os navegadores internos (modo compatível, login, busca e página renderizada)",
+            "Ajustes: interruptor \"Bloqueador de anúncios\" (ligado por padrão) com o contador de anúncios bloqueados; a lista de servidores de anúncio se atualiza sozinha uma vez por semana"),
+        changed = listOf("Busca: resultados que são anúncio (link ou miniatura de rede de anúncio, bloco patrocinado) deixam de aparecer",
+            "Páginas de mangá e episódios: blocos e imagens de anúncio são ignorados ao montar capítulos e páginas",
+            "Navegadores internos: esconde espaços de banner e não deixa a página pular para site de anúncio"),
+        removed = emptyList()),
     Version("0.16.2",
         added = listOf("Mangá: o app agora abre os botões \"Ver mais\" / \"Ver tudo\" / \"Carregar mais\" da página da obra e junta todos os capítulos numa lista (como nos episódios do anime), mesmo quando os capítulos têm nome livre",
             "Mangá: dentro do capítulo, se a página tem \"Carregar mais\", o app abre isso e junta as páginas que faltavam"),

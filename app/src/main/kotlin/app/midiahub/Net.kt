@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 object Net {
     const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36"
     val http: OkHttpClient = OkHttpClient.Builder().followRedirects(true)
+        .addInterceptor { chain -> AdBlock.check(chain.request().url.host); chain.proceed(chain.request()) }   // bloqueador de anúncios: vale para busca, páginas, miniaturas e downloads
         .connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
     /** Para baixar arquivos grandes: aguenta servidores lentos (60 s sem receber nada antes de desistir) e refaz conexões que caem. */
     val dlHttp: OkHttpClient = http.newBuilder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()
@@ -236,8 +237,8 @@ object Net {
                 ?: (if (mainEl != null) cands.filter { a -> a.parents().any { it === mainEl } }.ifEmpty { cands } else cands)
             return chosen.mapNotNull { hitOf(it) }.distinctBy { it.pageUrl }
         }
-        val clean = Jsoup.parse(d.outerHtml(), d.location()); clean.select(junkSel).remove()
-        val res = pick(clean).ifEmpty { pick(d) }
+        val clean = Jsoup.parse(d.outerHtml(), d.location()); clean.select(junkSel).remove(); AdBlock.strip(clean)
+        val res = pick(clean).ifEmpty { pick(AdBlock.strip(Jsoup.parse(d.outerHtml(), d.location()))) }.filter { !AdBlock.isAdHit(it.pageUrl, it.thumb) }   // sem anúncios disfarçados de resultado
         res.forEach { noteRef(it.thumb, d.location()) }
         return res
     }
@@ -398,7 +399,7 @@ object Net {
     // ---------- vídeo ----------
     private fun unesc(s: String) = s.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&")
     private val adHost = Regex("doubleclick|googlesyndication|googleadservices|adservice|popads|propeller|exoclick|juicyads|trafficjunky|adsterra|onclickads|clickadu|hilltopads|popcash|a-ads|adnxs|taboola|outbrain|mgid|facebook\\.com|twitter\\.com|disqus|google-analytics|gravatar", RegexOption.IGNORE_CASE)
-    fun isAdHost(host: String) = adHost.containsMatchIn(host)
+    fun isAdHost(host: String) = AdBlock.enabled && (adHost.containsMatchIn(host) || AdBlock.isAd(host))
     private val notVideo = Regex("preview|trailer|thumb|sprite|teaser|/ads?/|[-_./]ads?[-_./]|adserver|adsystem|\\bvast\\b|vpaid|preroll|pre-roll|promo|tracking|pixel|imasdk|googleads|advert|sponsor|banner|sample", RegexOption.IGNORE_CASE)
     private val adCtx = Regex("(^|[-_ ])(ads?|advert\\w*|banner|sponsor\\w*|popup|vast|vpaid|ima|promo|preroll)([-_ ]|$)", RegexOption.IGNORE_CASE)
     /** O elemento está dentro de um bloco de anúncio (classe ou id com "ad", "banner", "sponsor"...)? */
@@ -464,7 +465,7 @@ object Net {
                 val u = m.groupValues[1]
                 out += try { java.net.URL(java.net.URL(d.location()), u).toString() } catch (e: Exception) { u }
             }
-        return out.filter { it.startsWith("http") && !notVideo.containsMatchIn(it) && !adHost.containsMatchIn(it) }
+        return out.filter { it.startsWith("http") && !notVideo.containsMatchIn(it) && !adHost.containsMatchIn(it) && !AdBlock.isAdUrl(it) }
             .sortedBy { if (it.contains(".m3u8", true)) 1 else 0 }
     }
 
@@ -490,7 +491,7 @@ object Net {
             val direct = streamsIn(d)
             if (direct.isNotEmpty()) return rank(direct, url, ck).also { l -> l.forEach { streamRef[it] = url } }   // o Referer certo é a página/player onde o vídeo apareceu
             val frames = d.select("iframe[src], iframe[data-src]").filter { !inAd(it) }.map { it.absUrl("src").ifBlank { it.absUrl("data-src") } }
-                .filter { it.startsWith("http") && !adHost.containsMatchIn(it) }
+                .filter { it.startsWith("http") && !adHost.containsMatchIn(it) && !AdBlock.isAdUrl(it) }
                 .sortedByDescending { Regex("embed|player|video|stream|watch|play", RegexOption.IGNORE_CASE).containsMatchIn(it) }
             for (f in frames.take(4)) { val r = scan(f, url, depth + 1); if (r.isNotEmpty()) return r }
             return emptyList()
@@ -646,6 +647,7 @@ object Net {
     private fun isJunk(e: Element): Boolean {
         if (e.tagName() in setOf("html", "body", "main")) return false
         if (e.tagName() in setOf("nav", "header", "footer", "aside")) return true
+        if (AdBlock.isAdElement(e)) return true
         if (e.className().split(Regex("\\s+")).any { it.isNotBlank() && junkTok.matches(it) }) return true
         return e.id().isNotBlank() && junkTok.matches(e.id())
     }
@@ -663,7 +665,7 @@ object Net {
         return ""
     }
     private fun pageImg(img: Element, pageHost: String?): Boolean {
-        val u = imgUrl(img); if (u.isBlank() || badImg.containsMatchIn(u)) return false
+        val u = imgUrl(img); if (u.isBlank() || badImg.containsMatchIn(u) || AdBlock.isAdUrl(u)) return false
         if ((img.attr("width").toIntOrNull() ?: 9999) < 150 || (img.attr("height").toIntOrNull() ?: 9999) < 150) return false
         val w = img.attr("width").toIntOrNull(); val h = img.attr("height").toIntOrNull()
         if (w != null && h != null && h > 0) {
