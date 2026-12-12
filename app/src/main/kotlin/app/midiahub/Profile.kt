@@ -106,7 +106,7 @@ import java.util.Locale
                         Text("Assistiu recentemente", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(Modifier.fillMaxWidth().clickable { st.viewing = lastVid.first }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Thumb(lastVid.first.thumb, null, Modifier.width(70.dp).aspectRatio(0.7f).clip(RoundedCornerShape(8.dp)))
-                            Column { Text(lastVid.first.title, fontWeight = FontWeight.Medium, maxLines = 2); Text(lastVid.second.label.ifBlank { "Vídeo" }, style = MaterialTheme.typography.labelMedium) }
+                            Column { Text(lastVid.first.title, fontWeight = FontWeight.Medium, maxLines = 2); Text(lastVid.second.label.ifBlank { "Anime" }, style = MaterialTheme.typography.labelMedium) }
                         }
                     }
                 }
@@ -115,7 +115,7 @@ import java.util.Locale
                         Text("Leu recentemente", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Row(Modifier.fillMaxWidth().clickable { st.viewing = lastRead.first }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Thumb(lastRead.first.thumb, null, Modifier.width(70.dp).aspectRatio(0.7f).clip(RoundedCornerShape(8.dp)))
-                            Column { Text(lastRead.first.title, fontWeight = FontWeight.Medium, maxLines = 2); Text(lastRead.second.label.ifBlank { "Quadrinho" }, style = MaterialTheme.typography.labelMedium) }
+                            Column { Text(lastRead.first.title, fontWeight = FontWeight.Medium, maxLines = 2); Text(lastRead.second.label.ifBlank { "Mangá" }, style = MaterialTheme.typography.labelMedium) }
                         }
                     }
                 }
@@ -214,7 +214,7 @@ suspend fun saveAvatarPhoto(ctx: android.content.Context, uri: android.net.Uri):
         }
         Text(if (st.session) "A escolha fica salva na sua conta e vale em qualquer aparelho." else "Sem conta: a escolha fica só neste aparelho.", style = MaterialTheme.typography.labelMedium)
         HorizontalDivider(Modifier.padding(vertical = 6.dp))
-        Text("Qualidade das páginas dos quadrinhos", style = MaterialTheme.typography.titleMedium)
+        Text("Qualidade das páginas dos mangás", style = MaterialTheme.typography.titleMedium)
         listOf("OFF" to ("Desligada" to "Mostra a página como veio do site."),
             "AUTO" to ("Automática (recomendada)" to "Páginas de baixa resolução são ampliadas e ganham nitidez; as boas ficam como estão."),
             "STRONG" to ("Forte" to "Amplia mais e afina o traço em todas as páginas. Pode demorar um pouco mais para abrir.")).forEach { (k, v) ->

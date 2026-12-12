@@ -394,9 +394,9 @@ private fun DrawScope.drawPhoneIcon() {
             item { SettingRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
             item { SettingRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
             item { HorizontalDivider() }
-            item { SettingRow("🏷", "Categorias", "organizar por vídeo, quadrinho e imagem") { sec = "categories" } }
+            item { SettingRow("🏷", "Categorias", "organizar por anime e mangá") { sec = "categories" } }
             item { SettingRow("🔗", "Fontes", "${lib.sources.count { lib.settings.showAdult || !it.adult }} cadastrada(s)") { sec = "sources" } }
-            item { SettingRow("📥", "Importar do Aniyomi", "backup .tachibk: animes e quadrinhos") { sec = "aniyomi" } }
+            item { SettingRow("📥", "Importar do Aniyomi", "backup .tachibk: animes e mangás") { sec = "aniyomi" } }
             item { HorizontalDivider() }
             item { SettingRow("🎨", "Aparência", if (lib.settings.theme == "ORIGINAL") "Aniteca" else "Aniteca Neo") { sec = "theme" } }
             item { SettingRow("☁", "Conta e nuvem", if (st.session) "Conectado: ${st.backend.email() ?: ""}" else "Sem conta") { sec = "account" } }

@@ -191,7 +191,7 @@ fun continueList(lib: Library): List<ContinueEntry> {
         if (!lib.visible(base) || !used.add(base.pageUrl)) continue
         val ep = own ?: Item(p.pageUrl, base.sourceUrl, base.title + (if (p.label.isNotBlank()) " · " + p.label else ""), base.thumb, base.kind, base.adult, categories = base.categories)
         val s = statusOf(p, base.kind)
-        out += ContinueEntry(ep, base.title, p.label.ifBlank { if (base.kind == Kind.VIDEO) "Vídeo" else "Quadrinho" }, s?.frac, base.thumb, base)
+        out += ContinueEntry(ep, base.title, p.label.ifBlank { if (base.kind == Kind.VIDEO) "Anime" else "Mangá" }, s?.frac, base.thumb, base)
         if (out.size >= 20) break
     }
     return out
@@ -217,7 +217,7 @@ fun continueList(lib: Library): List<ContinueEntry> {
         }
         if (cont.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("▶ Continuar", "Episódios e quadrinhos da biblioteca que você ainda não terminou")
+                SectionTitle("▶ Continuar", "Episódios e mangás da biblioteca que você ainda não terminou")
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     items(cont, key = { it.item.pageUrl }) { e -> PosterCard(e.cover, e.title, e.sub, 130.dp, null, e.frac) { st.viewing = e.series } }
                 }

@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
         m }
     Column(Modifier.fillMaxSize()) {
         Text("Categorias", style = MaterialTheme.typography.titleLarge)
-        TabRow(selectedTabIndex = tab) { listOf("Vídeos", "Quadrinhos").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
+        TabRow(selectedTabIndex = tab) { listOf("Animes", "Mangás").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

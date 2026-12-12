@@ -4,6 +4,11 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.1",
+        added = emptyList(),
+        changed = listOf("Importar do Aniyomi: agora lê também a parte de animes do backup (antes só entravam os mangás) e mostra quantos mangás e animes achou",
+            "Nomes: \"Quadrinho\" virou \"Mangá\" e \"Vídeo\" virou \"Anime\" nos dois temas"),
+        removed = emptyList()),
     Version("0.16.0",
         added = listOf("Fontes: o mesmo link pode ter mais de um tipo ao mesmo tempo (Anime e Mangá); a fonte aparece nas duas abas da busca"),
         changed = listOf("Biblioteca: as abas \"Favoritos\" e \"Sem categoria\" só aparecem quando existe algo nelas"),

@@ -51,7 +51,7 @@ import kotlin.math.roundToInt
     Text("Novo", modifier.background(Color(0xFFD97757), RoundedCornerShape(bottomEnd = 8.dp)).padding(horizontal = 9.dp, vertical = 2.dp),
         color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
 
-/** Biblioteca (um botão só embaixo): botões de Vídeos e Quadrinhos no topo; categorias e filtros recolhidos. */
+/** Biblioteca (um botão só embaixo): botões de Animes e Mangás no topo; categorias e filtros recolhidos. */
 @Composable fun LibraryScreen(st: AppState, lib: Library, cl: Map<String, String>) {
     if (LocalAniyomi.current) { AniyomiLibraryScreen(st, lib, cl); return }   // tema "Aniteca": biblioteca no estilo do Aniyomi
     val type = lib.settings.libraryType.coerceIn(0, 1)
@@ -70,7 +70,7 @@ import kotlin.math.roundToInt
         if (selected.isNotEmpty()) SelectionHeader(selected, visible)
         else Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(38.dp))
-            listOf("Vídeos", "Quadrinhos").forEachIndexed { i, t ->
+            listOf("Animes", "Mangás").forEachIndexed { i, t ->
                 if (type == i) Button({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
                 else OutlinedButton({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
             }

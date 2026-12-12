@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.sp
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun AniyomiLibraryScreen(st: AppState, lib: Library, cl: Map<String, String>) {
     val type = lib.settings.libraryType.coerceIn(0, 1)
-    val kinds = listOf(Kind.VIDEO, Kind.COMIC); val titles = listOf("Vídeos", "Quadrinhos")
+    val kinds = listOf(Kind.VIDEO, Kind.COMIC); val titles = listOf("Animes", "Mangás")
     var libQ by remember { mutableStateOf("") }; var searching by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var typeMenu by remember { mutableStateOf(false) }
     var favOnly by remember { mutableStateOf(false) }; var newOnly by remember { mutableStateOf(false) }

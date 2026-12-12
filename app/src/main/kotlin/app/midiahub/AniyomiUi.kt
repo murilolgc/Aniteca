@@ -32,9 +32,10 @@ import kotlinx.coroutines.launch
     val groups = rep?.missing.orEmpty().groupBy { it.kind to it.sourceName }.toList().sortedByDescending { it.second.size }
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Text("Importar do Aniyomi", style = MaterialTheme.typography.titleLarge) }
-        item { Text("Escolha o arquivo de backup do Aniyomi (.tachibk). O app lê os animes e quadrinhos e coloca TODOS na biblioteca. Os que têm uma fonte aqui com o mesmo nome do site já abrem; os que não têm entram como pendentes (com capa e nome) e passam a abrir assim que você cadastrar o site deles, em vermelho abaixo.", style = MaterialTheme.typography.bodySmall) }
+        item { Text("Escolha o arquivo de backup do Aniyomi (.tachibk). O app lê os animes e mangás e coloca TODOS na biblioteca. Os que têm uma fonte aqui com o mesmo nome do site já abrem; os que não têm entram como pendentes (com capa e nome) e passam a abrir assim que você cadastrar o site deles, em vermelho abaixo.", style = MaterialTheme.typography.bodySmall) }
         item { Button({ pick.launch(arrayOf("*/*")) }) { Text("📂 Escolher o backup do Aniyomi") } }
         if (st.aniMsg.isNotBlank()) item { Text(st.aniMsg, style = MaterialTheme.typography.bodyMedium) }
+        if (st.aniInfo.isNotBlank()) item { Text("🔍 " + st.aniInfo, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (rep != null) {
             item { Text("✓ ${rep.added} obra(s) importada(s) · ${rep.already} já estavam na biblioteca", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold) }
             if (rep.missing.isEmpty()) item { Text("Nenhuma obra ficou de fora.") }
@@ -54,7 +55,7 @@ import kotlinx.coroutines.launch
                     val gk = k.first.name + "|" + k.second
                     item(key = "h|$gk") {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("✖ ${k.second} · ${list.size} obra(s) · " + (if (k.first == Kind.VIDEO) "vídeos" else "quadrinhos"), color = red, fontWeight = FontWeight.Bold)
+                            Text("✖ ${k.second} · ${list.size} obra(s) · " + (if (k.first == Kind.VIDEO) "animes" else "mangás"), color = red, fontWeight = FontWeight.Bold)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(urls[gk] ?: "", { urls[gk] = it }, Modifier.weight(1f), singleLine = true, label = { Text("Link do site de ${k.second}") })
                                 TextButton({ val u = urls[gk].orEmpty(); if (u.isNotBlank()) { st.addSource(k.second, u, k.first, false, ""); urls[gk] = "" } }, enabled = !st.busy) { Text("Adicionar fonte") }

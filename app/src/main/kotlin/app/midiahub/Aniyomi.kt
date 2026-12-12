@@ -5,13 +5,15 @@ import java.io.ByteArrayInputStream
 import java.text.Normalizer
 import java.util.zip.GZIPInputStream
 
-/** Uma obra do backup do Aniyomi: vídeo (anime) ou quadrinho (mangá), com a fonte (site) de onde veio. */
+/** Uma obra do backup do Aniyomi: anime ou mangá, com a fonte (site) de onde veio. */
 class AniEntry(val kind: Kind, val sourceName: String, val url: String, val title: String, val thumb: String?, val author: String, val categories: List<String>)
 /** Resultado da importação: quantas entraram, quantas já estavam na biblioteca e quais ficaram de fora por falta de fonte. */
 class AniReport(val added: Int, val already: Int, val missing: List<AniEntry>)
+/** O que foi lido do arquivo de backup, mais um resumo dos campos encontrados (para entender o que veio). */
+class AniParsed(val entries: List<AniEntry>, val info: String)
 
 /**
- * Lê o arquivo de backup do Aniyomi (.tachibk ou .proto.gz: um protobuf compactado em gzip). Também lê o do Mihon/Tachiyomi (só quadrinhos).
+ * Lê o arquivo de backup do Aniyomi (.tachibk ou .proto.gz: um protobuf compactado em gzip). Também lê o do Mihon/Tachiyomi (só mangás).
  * O backup guarda o NOME da fonte e o endereço da obra DENTRO do site (ex.: /anime/naruto); o endereço do site em si não vem no arquivo.
  * Por isso a obra só entra se existir aqui uma fonte com o mesmo nome (ou o mesmo nome no endereço do site).
  */
@@ -55,27 +57,54 @@ object Aniyomi {
         else f.data?.let { d -> val r = R(d); val l = ArrayList<Long>(); while (r.more()) l += r.varint(); l } ?: emptyList() }
 
     /** Lê o backup e devolve as obras que estavam na biblioteca do Aniyomi. Lança erro se o arquivo não for um backup. */
-    fun parse(raw: ByteArray): List<AniEntry> {
+    fun parse(raw: ByteArray): List<AniEntry> = parseFull(raw).entries
+
+    /**
+     * Lê o backup. Os números dos campos do arquivo mudam de versão para versão (e entre o Tachiyomi/Mihon e o Aniyomi), então em vez de
+     * confiar em números fixos o app olha o FORMATO de cada campo: "obra" (fonte + endereço + título), "fonte" (nome + código grande) ou
+     * "categoria" (nome + posição pequena). O campo 1 é sempre a lista de mangás (Tachiyomi); qualquer outro campo com obras é a lista de animes (Aniyomi).
+     */
+    fun parseFull(raw: ByteArray): AniParsed {
         val bytes = if (raw.size > 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()) GZIPInputStream(ByteArrayInputStream(raw)).use { it.readBytes() } else raw
         val top = fields(bytes)
-        fun srcMap(num: Int) = top.filter { it.num == num && it.wire == 2 }.associate { f -> val m = fields(f.data!!); (m.long(2) ?: 0L) to (m.str(1) ?: "") }
-        fun catMap(num: Int) = top.filter { it.num == num && it.wire == 2 }.associate { f -> val m = fields(f.data!!); (m.long(2) ?: 0L) to (m.str(1) ?: "") }
-        val mSrc = srcMap(101); val aSrc = srcMap(102); val mCat = catMap(2); val aCat = catMap(4)
-        val out = ArrayList<AniEntry>()
-        for (f in top) {
-            val kind = when (f.num) { 1 -> Kind.COMIC; 3 -> Kind.VIDEO; else -> continue }
-            val d = f.data ?: continue
-            if (f.wire != 2) continue
-            val m = try { fields(d) } catch (e: Exception) { continue }
-            val title = m.str(3)?.takeIf { it.isNotBlank() } ?: continue
-            if (m.long(100) == 0L) continue                       // marcado como fora da biblioteca
-            val sid = m.long(1) ?: 0L
-            val sname = (if (kind == Kind.VIDEO) aSrc else mSrc)[sid]?.takeIf { it.isNotBlank() } ?: "Fonte $sid"
-            val cats = m.longs(17).mapNotNull { (if (kind == Kind.VIDEO) aCat else mCat)[it] }.filter { it.isNotBlank() }
-            out += AniEntry(kind, sname, m.str(2) ?: "", title, m.str(9)?.takeIf { it.startsWith("http") }, m.str(5)?.takeIf { it.isNotBlank() } ?: m.str(4) ?: "", cats)
+        val byNum = top.filter { it.wire == 2 && it.data != null }.groupBy { it.num }
+        fun sub(f: F): List<F>? = try { fields(f.data!!) } catch (e: Exception) { null }
+        val role = HashMap<Int, String>()
+        for ((num, list) in byNum) {
+            val sample = list.take(6).mapNotNull { sub(it) }
+            if (sample.isEmpty()) continue
+            role[num] = when {
+                sample.all { m -> m.long(1) != null && m.str(2) != null && !m.str(3).isNullOrBlank() } -> "obra"
+                sample.all { m -> !m.str(1).isNullOrBlank() && m.none { it.num == 2 && it.wire == 2 } && m.all { it.num == 1 || it.num == 2 || it.num == 100 } } ->
+                    if (sample.all { m -> val o = m.long(2); o == null || o in 0..5000 }) "categoria" else "fonte"
+                else -> "outro"
+            }
         }
-        if (out.isEmpty() && top.none { it.num == 1 || it.num == 3 }) error("não é um backup do Aniyomi")
-        return out
+        fun map(num: Int): Map<Long, String> = byNum[num].orEmpty().associate { f -> val m = fields(f.data!!); (m.long(2) ?: 0L) to (m.str(1) ?: "") }
+        val mSrc = map(101).ifEmpty { map(1001) }
+        val aSrc = HashMap<Long, String>().also { h -> role.filter { it.value == "fonte" && it.key != 101 }.keys.forEach { h.putAll(map(it)) } }
+        val mCat = map(2)
+        val aCat = HashMap<Long, String>().also { h -> role.filter { it.value == "categoria" && it.key != 2 }.keys.forEach { h.putAll(map(it)) } }
+        val out = ArrayList<AniEntry>(); var nManga = 0; var nAnime = 0
+        for ((num, list) in byNum.toSortedMap()) {
+            if (role[num] != "obra") continue
+            val kind = if (num == 1) Kind.COMIC else Kind.VIDEO
+            for (f in list) {
+                val m = sub(f) ?: continue
+                val title = m.str(3)?.takeIf { it.isNotBlank() } ?: continue
+                if (m.long(100) == 0L) continue                       // marcado como fora da biblioteca
+                val sid = m.long(1) ?: 0L
+                val own = if (kind == Kind.VIDEO) aSrc else mSrc; val other = if (kind == Kind.VIDEO) mSrc else aSrc
+                val sname = (own[sid] ?: other[sid])?.takeIf { it.isNotBlank() } ?: "Fonte $sid"
+                val cats = m.longs(17).mapNotNull { (if (kind == Kind.VIDEO) aCat else mCat)[it] }.filter { it.isNotBlank() }
+                out += AniEntry(kind, sname, m.str(2) ?: "", title, m.str(9)?.takeIf { it.startsWith("http") }, m.str(5)?.takeIf { it.isNotBlank() } ?: m.str(4) ?: "", cats)
+                if (kind == Kind.VIDEO) nAnime++ else nManga++
+            }
+        }
+        val info = "Achei $nManga mangá(s) e $nAnime anime(s). Campos do arquivo: " +
+            byNum.toSortedMap().entries.joinToString(", ") { (n, l) -> "$n=${l.size}×${role[n] ?: "?"}" }
+        if (out.isEmpty() && role.values.none { it == "obra" }) error("não é um backup do Aniyomi")
+        return AniParsed(out, info)
     }
 
     /** Nome sem acento, espaço ou símbolo, para comparar "Anime Fire" com "AnimeFire". */

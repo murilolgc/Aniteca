@@ -822,13 +822,16 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     // ---- importar o backup do Aniyomi ----
     var aniEntries by mutableStateOf<List<AniEntry>>(emptyList())   // obras lidas do backup (ficam aqui para "Importar de novo" depois de cadastrar fontes)
     var aniReport by mutableStateOf<AniReport?>(null)
+    var aniInfo by mutableStateOf("")   // resumo do que o app achou dentro do arquivo
     var aniMsg by mutableStateOf("")
     fun loadAniyomi(bytes: ByteArray) {
         scope.launch {
-            aniMsg = "Lendo o backup…"; aniReport = null
-            val parsed = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { try { Aniyomi.parse(bytes) } catch (e: Throwable) { null } }
-            if (parsed == null) { aniMsg = "Não consegui ler esse arquivo. Use o backup do Aniyomi (.tachibk ou .proto.gz), feito em Mais → Backup e restauração."; return@launch }
-            if (parsed.isEmpty()) { aniMsg = "O backup não tem nenhuma obra na biblioteca."; return@launch }
+            aniMsg = "Lendo o backup…"; aniReport = null; aniInfo = ""
+            val full = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { try { Aniyomi.parseFull(bytes) } catch (e: Throwable) { null } }
+            if (full == null) { aniMsg = "Não consegui ler esse arquivo. Use o backup do Aniyomi (.tachibk ou .proto.gz), feito em Mais → Backup e restauração."; return@launch }
+            aniInfo = full.info
+            if (full.entries.isEmpty()) { aniMsg = "O backup não tem nenhuma obra na biblioteca."; return@launch }
+            val parsed = full.entries
             aniEntries = parsed; aniMsg = ""
             applyAniyomi()
         }
