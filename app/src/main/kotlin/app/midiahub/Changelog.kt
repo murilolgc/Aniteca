@@ -4,6 +4,10 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.0",
+        added = listOf("Fontes: o mesmo link pode ter mais de um tipo ao mesmo tempo (Anime e Mangá); a fonte aparece nas duas abas da busca"),
+        changed = listOf("Biblioteca: as abas \"Favoritos\" e \"Sem categoria\" só aparecem quando existe algo nelas"),
+        removed = listOf("Imagens: a parte de Imagens saiu do app; o que existia nela (itens, downloads e categorias) é apagado e as fontes de imagem viram fonte de quadrinho")),
     Version("0.15.0",
         added = listOf("Busca: seletor Anime / Mangá / Imagem em cima da barra (só as fontes do tipo escolhido entram); filtros Fixado, Todas e Há resultados; uma busca nova cancela a anterior de vez",
             "Fontes: cada fonte tem o tipo (Anime, Mangá ou Imagem), com botões para trocar e \"Detectar\"; ao cadastrar dá para escolher o tipo",

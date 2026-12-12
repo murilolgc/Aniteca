@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable fun CategoryOrganizer(st: AppState, lib: Library) {
-    val kinds = listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE)
+    val kinds = listOf(Kind.VIDEO, Kind.COMIC)
     var tab by remember { mutableStateOf(0) }
     val kind = kinds[tab]
     var newName by remember { mutableStateOf("") }; var newNsfw by remember { mutableStateOf(false) }
@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
         m }
     Column(Modifier.fillMaxSize()) {
         Text("Categorias", style = MaterialTheme.typography.titleLarge)
-        TabRow(selectedTabIndex = tab) { listOf("Vídeos", "Quadrinhos", "Imagens").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
+        TabRow(selectedTabIndex = tab) { listOf("Vídeos", "Quadrinhos").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

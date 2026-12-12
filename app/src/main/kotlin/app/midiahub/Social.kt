@@ -110,11 +110,11 @@ object Social {
             val meta = p.g("media_metadata")
             val ids = p.g("gallery_data").g("items").arr().orEmpty().mapNotNull { it.g("media_id").s() }
             val imgs = ids.mapNotNull { id -> val s = meta.g(id).g("s"); s.g("u").s() ?: s.g("gif").s() }
-            if (imgs.isNotEmpty()) return Media(emptyList(), imgs, thumb ?: imgs.first(), if (imgs.size >= 3) Kind.COMIC else Kind.IMAGE)
+            if (imgs.isNotEmpty()) return Media(emptyList(), imgs, thumb ?: imgs.first(), if (imgs.size >= 3) Kind.COMIC else Kind.COMIC)
         }
         val url = p.g("url_overridden_by_dest").s() ?: p.g("url").s()
-        if (url != null && imgExt.containsMatchIn(url)) return Media(emptyList(), listOf(url), thumb ?: url, Kind.IMAGE)
-        if (p.g("post_hint").s() == "image" && prev != null) return Media(emptyList(), listOf(prev), thumb, Kind.IMAGE)
+        if (url != null && imgExt.containsMatchIn(url)) return Media(emptyList(), listOf(url), thumb ?: url, Kind.COMIC)
+        if (p.g("post_hint").s() == "image" && prev != null) return Media(emptyList(), listOf(prev), thumb, Kind.COMIC)
         return null
     }
 
@@ -130,7 +130,7 @@ object Social {
         val photos = all.filter { it.g("type").s() == "photo" }.mapNotNull { it.g("url").s() }
         if (videos.isEmpty() && photos.isEmpty()) return null
         val thumb = all.firstOrNull().g("thumbnail_url").s() ?: photos.firstOrNull()
-        return Media(videos, photos, thumb, if (videos.isNotEmpty()) Kind.VIDEO else if (photos.size >= 3) Kind.COMIC else Kind.IMAGE)
+        return Media(videos, photos, thumb, if (videos.isNotEmpty()) Kind.VIDEO else if (photos.size >= 3) Kind.COMIC else Kind.COMIC)
     }
     private fun xPage(url: String): PageResult {
         val m = xStatus.find(url) ?: error("O X só deixa ler o link de um post (…/status/…). Cole o link do post com a imagem ou o vídeo.")
@@ -148,7 +148,7 @@ object Social {
         if (d == null) return null
         val cover = abs(d.g("cover").s() ?: d.g("origin_cover").s())
         val imgs = d.g("images").arr().orEmpty().mapNotNull { it.s() }
-        if (imgs.isNotEmpty()) return Media(emptyList(), imgs, cover ?: imgs.first(), if (imgs.size >= 3) Kind.COMIC else Kind.IMAGE)
+        if (imgs.isNotEmpty()) return Media(emptyList(), imgs, cover ?: imgs.first(), if (imgs.size >= 3) Kind.COMIC else Kind.COMIC)
         val v = abs(d.g("hdplay").s() ?: d.g("play").s()) ?: return null
         return Media(listOf(v), emptyList(), cover, Kind.VIDEO)
     }

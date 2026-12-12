@@ -183,25 +183,25 @@ import kotlinx.coroutines.launch
     var url by remember { mutableStateOf("") }; var name by remember { mutableStateOf("") }
     var edit by remember { mutableStateOf<Source?>(null) }
     var removeAsk by remember { mutableStateOf<Source?>(null) }
-    var newKind by remember { mutableStateOf<Kind?>(null) }   // null = o app descobre sozinho olhando os primeiros resultados do site
+    var newKinds by remember { mutableStateOf(setOf<Kind>()) }   // vazio = o app descobre sozinho olhando os primeiros resultados; um site pode ter anime E mangá
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         item { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Link do site (ou URL de busca com {q})") }, singleLine = true)
             OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nome (opcional)") }, singleLine = true)
-            Text("Tipo do site:", style = MaterialTheme.typography.labelMedium)
+            Text("Tipo do site (pode marcar os dois):", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip(newKind == null, "Automático") { newKind = null }
-                listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE).forEach { k -> Chip(newKind == k, kindLabel(k)) { newKind = k } }
+                Chip(newKinds.isEmpty(), "Automático") { newKinds = emptySet() }
+                listOf(Kind.VIDEO, Kind.COMIC).forEach { k -> Chip(k in newKinds, kindLabel(k)) { newKinds = if (k in newKinds) newKinds - k else newKinds + k } }
             }
-            Button({ if (url.isNotBlank()) { st.addSource(name, url, newKind, false, ""); url = ""; name = "" } }, enabled = !st.busy) {
+            Button({ if (url.isNotBlank()) { st.addSource(name, url, newKinds.firstOrNull(), false, "", extra = newKinds.drop(1)); url = ""; name = ""; newKinds = emptySet() } }, enabled = !st.busy) {
                 Text(if (st.busy) "Analisando…" else "Adicionar fonte") }
         } }
         items(lib.sources.filter { lib.settings.showAdult || !it.adult }, key = { it.baseUrl }) { s ->
             Column {
                 ListItem(colors = liClear(), headlineContent = { Text((if (s.favorite) "★ " else "") + s.name) },
-                    supportingContent = { Text("Tipo: ${kindLabel(s.kind)}\n${s.status} ${s.note}\n${s.baseUrl}\n📂 ${s.cats.size} categoria(s) do site") })
+                    supportingContent = { Text("Tipo: ${s.kindList.joinToString(" + ") { kindLabel(it) }}\n${s.status} ${s.note}\n${s.baseUrl}\n📂 ${s.cats.size} categoria(s) do site") })
                 FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE).forEach { k -> Chip(s.kind == k, kindLabel(k)) { st.setSourceKind(s, k) } }
+                    listOf(Kind.VIDEO, Kind.COMIC).forEach { k -> Chip(k in s.kindList, kindLabel(k)) { st.toggleSourceKind(s, k) } }
                     AssistChip({ st.detectKind(s) }, { Text("🔍 Detectar") })
                 }
                 FlowRow { TextButton({ st.toggleSourceFavorite(s) }) { Text(if (s.favorite) "★ Favorita" else "☆ Favoritar") }
@@ -708,7 +708,7 @@ private fun DrawScope.drawPhoneIcon() {
                     }
                     // tenta primeiro o tipo do item; sites mistos podem ter outro tipo
                     val order = when (item.kind) { Kind.VIDEO -> if (hostKind(url) == Kind.VIDEO) listOf(0) else listOf(0, 1);   // site de anime: nunca cai no leitor de quadrinho (pôsteres viravam "páginas")
-        Kind.COMIC -> listOf(1, 0); Kind.IMAGE -> listOf(2, 1, 0) }
+        Kind.COMIC, Kind.IMAGE -> listOf(1, 0) }
                     var ok = false
                     for (o in order) {
                         ok = when (o) { 0 -> tryVideo(); 1 -> tryComic(); else -> { pages = backend.resolveImages(url); pages.isNotEmpty() } }

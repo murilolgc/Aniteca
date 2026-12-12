@@ -90,6 +90,14 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val live = DownloadCenter.running
         backend.mutate { l -> if (l.items.none { it.dlStatus == "RUN" && it.pageUrl !in live }) l
             else l.copy(items = l.items.map { if (it.dlStatus == "RUN" && it.pageUrl !in live) it.copy(dlStatus = "INT") else it }) }
+        // a parte de Imagens foi removida do app: apaga o que existia (itens, downloads, categorias) e converte as fontes de imagem em quadrinho
+        val imgs = lib.items.filter { it.kind == Kind.IMAGE }
+        if (imgs.isNotEmpty() || lib.categories.any { it.kind == Kind.IMAGE } || lib.sources.any { it.kind == Kind.IMAGE || Kind.IMAGE in it.extraKinds } || lib.settings.libraryType > 1) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) { imgs.forEach { i -> i.localPath?.let { p -> backend.deleteLocal(p) } } }
+            backend.mutate { l -> l.purgeImages() }
+            if (imgs.isNotEmpty()) toast = "A parte de Imagens foi removida do app (${imgs.size} item(ns) apagado(s))"
+            dirty = true
+        }
         backend.mutate { l -> l.assignCatKinds() }
         if (backend.loggedIn()) { doSync(); if (nick == null) nick = backend.cloudLoadNick() }; checkUpdate(false)
     }
@@ -176,7 +184,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
     fun verifyAsync(s: Source) { scope.launch { verify(s) } }
 
-    fun addSource(name: String, rawUrl: String, kind: Kind?, adult: Boolean, cookie: String, user: String = "", pass: String = "") {
+    fun addSource(name: String, rawUrl: String, kind: Kind?, adult: Boolean, cookie: String, user: String = "", pass: String = "", extra: List<Kind> = emptyList()) {
         scope.launch {
             busy = true
             val url = rawUrl.trim().let { if (it.startsWith("http")) it else "https://$it" }
@@ -191,9 +199,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             // olha os primeiros resultados da página para decidir o tipo (vídeo/quadrinho/imagem) e se é conteúdo adulto
             val an = if (kind == null || (auto && !isAdult)) (try { backend.analyze(base) } catch (e: Exception) { Analysis(null, false) }) else Analysis(null, false)
             if (auto && an.adult) isAdult = true
-            val finalKind: Kind = kind ?: an.kind ?: Kind.VIDEO
+            val finalKind: Kind = (kind ?: an.kind ?: Kind.VIDEO).noImage()
             val tpl = if (hasQ) url else backend.discoverSearch(base)
-            val src = Source(base, name.ifBlank { host }, tpl, finalKind, isAdult, cats = backend.discoverCategories(base))
+            val src = Source(base, name.ifBlank { host }, tpl, finalKind, isAdult, cats = backend.discoverCategories(base), extraKinds = extra.map { it.noImage() }.filter { it != finalKind }.distinct())
             backend.mutate { it.copy(sources = it.sources + src) }; scheduleSync()
             verify(src)
             if (tpl == null) warn("Não achei a busca automática desse site. Cole a URL de busca com {q}, ex.: https://site.com/?s={q}")
@@ -209,22 +217,31 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             val url = rawUrl.trim().let { if (it.startsWith("http")) it else "https://$it" }
             val changed = url != old.baseUrl
             val an = if (kind == null) (try { backend.analyze(url) } catch (e: Exception) { Analysis(null, false) }) else Analysis(null, false)
-            val kk: Kind = kind ?: an.kind ?: old.kind
+            val kk: Kind = (kind ?: an.kind ?: old.kind).noImage()
             val tpl = if (changed) backend.discoverSearch(url) else old.searchTemplate
             val cats = if (changed) backend.discoverCategories(url) else old.cats
             val nu = old.copy(baseUrl = url, name = name.ifBlank { old.name }, kind = kk, adult = adult, searchTemplate = tpl, cats = cats, status = "UNKNOWN", note = "")
             val now = backend.nowMs()
             backend.mutate { l -> l.copy(
                 sources = l.sources.map { if (it.baseUrl == old.baseUrl) nu else it },
-                items = l.items.map { if (it.sourceUrl == old.baseUrl) it.copy(sourceUrl = url, kind = kk, updatedMs = now) else it },
+                items = l.items.map { if (it.sourceUrl == old.baseUrl) it.copy(sourceUrl = url, kind = if (old.extraKinds.isNotEmpty()) it.kind else kk, updatedMs = now) else it },
                 pendingDeletes = if (changed) l.pendingDeletes + "sources|${old.baseUrl}" else l.pendingDeletes) }
             scheduleSync(); verify(nu); busy = false
         }
     }
-    /** Muda o tipo da fonte (vídeo, quadrinho ou imagem) e dos itens já salvos dela. */
-    fun setSourceKind(s: Source, k: Kind) = mutate { l -> l.copy(
-        sources = l.sources.map { if (it.baseUrl == s.baseUrl) it.copy(kind = k) else it },
-        items = l.items.map { if (it.sourceUrl == s.baseUrl) it.copy(kind = k, updatedMs = backend.nowMs()) else it }) }
+    /** Define os tipos da fonte (anime, mangá ou os dois). Fonte de um tipo só que muda de tipo leva os itens já salvos dela junto. */
+    fun setSourceKinds(s: Source, kinds: List<Kind>) {
+        val ks = kinds.map { it.noImage() }.distinct().ifEmpty { listOf(Kind.VIDEO) }
+        val primary = if (s.kind.noImage() in ks) s.kind.noImage() else ks.first()
+        val extra = ks.filter { it != primary }
+        val retag = s.kindList.size == 1 && ks.size == 1
+        mutate { l -> l.copy(
+            sources = l.sources.map { if (it.baseUrl == s.baseUrl) it.copy(kind = primary, extraKinds = extra) else it },
+            items = if (retag) l.items.map { if (it.sourceUrl == s.baseUrl && it.kind != primary) it.copy(kind = primary, updatedMs = backend.nowMs()) else it } else l.items) }
+    }
+    fun setSourceKind(s: Source, k: Kind) = setSourceKinds(s, listOf(k))
+    /** Liga/desliga um tipo da fonte (pelo menos um fica sempre ligado). */
+    fun toggleSourceKind(s: Source, k: Kind) { val cur = s.kindList; val next = if (k in cur) cur - k else cur + k; if (next.isNotEmpty()) setSourceKinds(s, next) }
     fun setSourceBrowser(s: Source) = mutate(sync = false) { l -> l.copy(sources = l.sources.map { if (it.baseUrl == s.baseUrl) it.copy(browserSearch = !it.browserSearch) else it }) }
     fun toggleSourceAdult(s: Source) = mutate { l -> l.copy(sources = l.sources.map { if (it.baseUrl == s.baseUrl) it.copy(adult = !it.adult) else it }) }
     /** Quantos itens da biblioteca vêm dessa fonte e quantos deles estão baixados (para avisar antes de remover). */
@@ -303,7 +320,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun search(q: String, kind: Kind?, only: Set<String> = emptySet()) {   // only vazio = todas as fontes (do tipo escolhido)
         startSearch {
             busy = true; results = emptyList(); cursors.clear(); taxHits.clear(); taxOpened.clear(); curQuery = q; pagesLoaded = 0; searchInfo = ""; strictMode = lib.settings.filterByName; resetRows()
-            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.kind == kind) && (only.isEmpty() || it.baseUrl in only) }
+            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.has(kind)) && (only.isEmpty() || it.baseUrl in only) }
             searchedSources = pool
             catMatches = pool.flatMap { s -> s.cats.filter { it.name.contains(q, true) }.map { s to it } }
             resultsLabel = "Resultados para \"$q\""
@@ -875,7 +892,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         startSearch {
             busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); searchInfo = ""; resetRows()
             resultsLabel = "🏷 Tag \"$q\""
-            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.kind == kind) && (only.isEmpty() || it.baseUrl in only) }
+            val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.has(kind)) && (only.isEmpty() || it.baseUrl in only) }
             searchedSources = pool
             val nq = tagKey(q)
             val out = mutableListOf<Pair<Source, Hit>>(); val info = mutableListOf<String>()

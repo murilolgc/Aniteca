@@ -132,8 +132,8 @@ class Cloud(private val secrets: SecretStore) {
         val rItems = remote.items.associateBy { it.page_url }; val rProg = remote.progress.associateBy { it.page_url }
         fun add(w: String?) { if (w != null) warn += w }
         add(upsert("sources", "user_id,base_url",
-            lib.sources.map { buildJsonObject { put("name", it.name); put("base_url", it.baseUrl); put("search_template", it.searchTemplate); put("kind", it.kind.name); put("adult", it.adult); put("browser_search", it.browserSearch); put("favorite", it.favorite) } },
-            lib.sources.map { buildJsonObject { put("name", it.name); put("base_url", it.baseUrl); put("search_template", it.searchTemplate); put("kind", it.kind.name); put("adult", it.adult) } }, denied))
+            lib.sources.map { buildJsonObject { put("name", it.name); put("base_url", it.baseUrl); put("search_template", it.searchTemplate); put("kind", it.kindList.joinToString(",") { k -> k.name }); put("adult", it.adult); put("browser_search", it.browserSearch); put("favorite", it.favorite) } },
+            lib.sources.map { buildJsonObject { put("name", it.name); put("base_url", it.baseUrl); put("search_template", it.searchTemplate); put("kind", it.kindList.joinToString(",") { k -> k.name }); put("adult", it.adult) } }, denied))
         add(upsert("categories", "user_id,name",
             lib.categories.map { buildJsonObject { put("name", it.name); put("nsfw", it.nsfw) } },
             lib.categories.map { buildJsonObject { put("name", it.name); put("nsfw", it.nsfw) } }, denied))

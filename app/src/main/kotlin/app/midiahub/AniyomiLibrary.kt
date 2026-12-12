@@ -24,11 +24,11 @@ import androidx.compose.ui.unit.sp
         RadioButton(selected, null); Spacer(Modifier.width(16.dp)); Text(label) }
 
 /** Abas de categorias com sublinhado, como na biblioteca do Aniyomi ("tudo", cada categoria, ＋). */
-@Composable fun AniyomiCatTabs(catSel: String, cats: List<Category>, showAdult: Boolean, setCat: (String) -> Unit, onNew: () -> Unit) {
+@Composable fun AniyomiCatTabs(catSel: String, cats: List<Category>, showAdult: Boolean, showFav: Boolean, showNone: Boolean, setCat: (String) -> Unit, onNew: () -> Unit) {
     val keys = buildList {
-        add("all" to "tudo"); add("fav" to "❤ favoritos")
+        add("all" to "tudo"); if (showFav) add("fav" to "❤ favoritos")
         cats.forEach { add("c:${it.name}" to it.name) }
-        add("none" to "sem categoria"); if (showAdult) add("nsfw" to "NSFW") }
+        if (showNone) add("none" to "sem categoria"); if (showAdult) add("nsfw" to "NSFW") }
     val idx = keys.indexOfFirst { it.first == catSel }.coerceAtLeast(0)
     ScrollableTabRow(selectedTabIndex = idx, edgePadding = 8.dp) {
         keys.forEachIndexed { i, (k, l) -> Tab(i == idx, { setCat(k) }, text = { Text(l, maxLines = 1) }) }
@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.sp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun AniyomiLibraryScreen(st: AppState, lib: Library, cl: Map<String, String>) {
-    val type = lib.settings.libraryType.coerceIn(0, 2)
-    val kinds = listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE); val titles = listOf("Vídeos", "Quadrinhos", "Imagens")
+    val type = lib.settings.libraryType.coerceIn(0, 1)
+    val kinds = listOf(Kind.VIDEO, Kind.COMIC); val titles = listOf("Vídeos", "Quadrinhos")
     var libQ by remember { mutableStateOf("") }; var searching by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }; var menu by remember { mutableStateOf(false) }; var typeMenu by remember { mutableStateOf(false) }
     var favOnly by remember { mutableStateOf(false) }; var newOnly by remember { mutableStateOf(false) }

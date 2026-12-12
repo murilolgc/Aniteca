@@ -8,7 +8,8 @@ enum class Kind { VIDEO, COMIC, IMAGE }
 /** Fonte = site que você cola. A chave é o baseUrl. O cookie de login fica à parte, no cofre do aparelho. */
 @Serializable data class Source(val baseUrl: String, val name: String, val searchTemplate: String? = null,
     val kind: Kind = Kind.VIDEO, val adult: Boolean = false, val status: String = "UNKNOWN", val note: String = "", val cats: List<SiteCat> = emptyList(), val browserSearch: Boolean = false,
-    val favorite: Boolean = false)   // favorita: já vem marcada na pesquisa
+    val favorite: Boolean = false,   // favorita: já vem marcada na pesquisa
+    val extraKinds: List<Kind> = emptyList())   // outros tipos que o mesmo link também tem (além de [kind]): um site pode ter anime E mangá
 /** O link web (pageUrl) é separado do arquivo baixado (localPath). Apagar download só zera localPath. */
 @Serializable data class Item(val pageUrl: String, val sourceUrl: String, val title: String, val thumb: String? = null,
     val kind: Kind, val adult: Boolean = false, val category: String? = null, val localPath: String? = null, val updatedMs: Long = 0, val addedMs: Long = 0,
@@ -87,7 +88,31 @@ fun hostKind(url: String): Kind? {
     return if (v && !c) Kind.VIDEO else if (c && !v) Kind.COMIC else null
 }
 /** Tipo que vale para um resultado: o do próprio resultado; senão o da fonte (corrigido se o nome do site deixa claro que é de anime). */
-fun effKind(s: Source, h: Hit): Kind = h.kind ?: if (s.kind == Kind.COMIC && hostKind(s.baseUrl) == Kind.VIDEO) Kind.VIDEO else s.kind
+fun effKind(s: Source, h: Hit): Kind = (h.kind ?: if (s.kind == Kind.COMIC && hostKind(s.baseUrl) == Kind.VIDEO) Kind.VIDEO else s.kind).noImage()
+
+/** A parte de Imagens foi removida do app: o valor IMAGE só existe para ler dados antigos e vira quadrinho. */
+fun Kind.noImage(): Kind = if (this == Kind.IMAGE) Kind.COMIC else this
+/** Todos os tipos da fonte (o principal primeiro). */
+val Source.kindList: List<Kind> get() = (listOf(kind) + extraKinds).map { it.noImage() }.distinct()
+fun Source.has(k: Kind): Boolean = k in kindList
+/** O resultado [h] da fonte [s] vale para a aba do tipo [k]? Fonte de um tipo só: sim. Fonte de vários: só se o resultado é desse tipo ou se não dá para saber. */
+fun hitFits(s: Source, h: Hit, k: Kind): Boolean = s.has(k) && (s.kindList.size < 2 || h.kind == null || h.kind.noImage() == k)
+
+/** Tira do app o que é de Imagens: itens (e downloads), categorias, o que foi visto; as fontes de imagem viram fonte de quadrinho. */
+fun Library.purgeImages(): Library {
+    val drop = items.filter { it.kind == Kind.IMAGE }.map { it.pageUrl }.toHashSet()
+    val imgCats = categories.filter { it.kind == Kind.IMAGE }.map { it.name }.toHashSet()
+    val srcImg = sources.any { it.kind == Kind.IMAGE || Kind.IMAGE in it.extraKinds }
+    if (drop.isEmpty() && imgCats.isEmpty() && !srcImg && seen.none { it.kind == Kind.IMAGE }) return this
+    return copy(
+        items = items.filter { it.pageUrl !in drop },
+        progress = progress.filter { it.pageUrl !in drop && it.parent !in drop },
+        categories = categories.filter { it.name !in imgCats },
+        sources = sources.map { if (it.kind == Kind.IMAGE || Kind.IMAGE in it.extraKinds) it.copy(kind = it.kindList.first(), extraKinds = it.kindList.drop(1)) else it },
+        seen = seen.filter { it.kind != Kind.IMAGE },
+        settings = settings.copy(libraryType = settings.libraryType.coerceIn(0, 1)),
+        pendingDeletes = pendingDeletes + drop.map { "items|$it" } + imgCats.map { "categories|$it" })
+}
 
 /** Categorias antigas (sem tipo) cujos itens são todos do mesmo tipo passam a ser dessa categoria de tipo (vídeo, quadrinho ou imagem). */
 fun Library.assignCatKinds(): Library {

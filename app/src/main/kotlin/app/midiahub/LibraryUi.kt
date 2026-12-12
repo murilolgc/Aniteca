@@ -51,26 +51,26 @@ import kotlin.math.roundToInt
     Text("Novo", modifier.background(Color(0xFFD97757), RoundedCornerShape(bottomEnd = 8.dp)).padding(horizontal = 9.dp, vertical = 2.dp),
         color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
 
-/** Biblioteca (um botão só embaixo): botões de Vídeos, Quadrinhos e Imagens no topo; categorias e filtros recolhidos. */
+/** Biblioteca (um botão só embaixo): botões de Vídeos e Quadrinhos no topo; categorias e filtros recolhidos. */
 @Composable fun LibraryScreen(st: AppState, lib: Library, cl: Map<String, String>) {
     if (LocalAniyomi.current) { AniyomiLibraryScreen(st, lib, cl); return }   // tema "Aniteca": biblioteca no estilo do Aniyomi
-    val type = lib.settings.libraryType.coerceIn(0, 2)
+    val type = lib.settings.libraryType.coerceIn(0, 1)
     var filters by remember { mutableStateOf(false) }
     var libQ by remember { mutableStateOf("") }
-    val libPool = remember(lib.items, type) { lib.items.filter { lib.visible(it) && it.kind == listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE)[type] }
+    val libPool = remember(lib.items, type) { lib.items.filter { lib.visible(it) && it.kind == listOf(Kind.VIDEO, Kind.COMIC)[type] }
         .flatMap { listOf(it.title, it.author) }.filter { it.isNotBlank() }.distinct() }
     LaunchedEffect(Unit) { st.checkNew() }   // olha se há episódios/páginas novos (aos poucos, sem travar)
     val selected = remember { mutableStateListOf<String>() }
     var visible by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(type) { selected.clear() }
     PlatformBackHandler(selected.isNotEmpty()) { selected.clear() }
-    val kindNow = listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE)[type]
+    val kindNow = listOf(Kind.VIDEO, Kind.COMIC)[type]
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty()) SelectionHeader(selected, visible)
         else Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(38.dp))
-            listOf("Vídeos", "Quadrinhos", "Imagens").forEachIndexed { i, t ->
+            listOf("Vídeos", "Quadrinhos").forEachIndexed { i, t ->
                 if (type == i) Button({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
                 else OutlinedButton({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
             }
@@ -112,10 +112,14 @@ import kotlin.math.roundToInt
         when (lib.settings.libraryDl) { "DL" -> it.localPath != null; "NOT" -> it.localPath == null; else -> true } }.filter { (!favOnly || it.fav) && (!newOnly || it.hasNew()) }.filter {
         val qn = Rel.norm(query).trim()
         qn.isEmpty() || Rel.norm(it.title).contains(qn) || Rel.norm(it.author).contains(qn) || it.tags.any { t -> Rel.norm(t.name).contains(qn) } }
-    base to buildEntries(lib, base, sort, group = kind != Kind.IMAGE, cl = cl)
+    base to buildEntries(lib, base, sort, group = true, cl = cl)
     }
     val base = computed.first; val entries = computed.second
     val baseUrls = remember(base) { base.map { it.pageUrl } }
+    // "Favoritos" e "Sem categoria" só aparecem quando existe algo nelas
+    val hasFav = remember(lib.items, lib.settings.showAdult, kind) { lib.items.any { it.kind == kind && lib.visible(it) && it.fav } }
+    val hasNone = remember(lib.items, lib.categories, lib.settings.showAdult, kind) { lib.items.any { it.kind == kind && lib.visible(it) && !lib.isAdult(it) && it.categories.isEmpty() } }
+    LaunchedEffect(hasFav, hasNone, catSel) { if ((catSel == "fav" && !hasFav) || (catSel == "none" && !hasNone)) setCat("all") }
     SideEffect { onItems?.invoke(baseUrls) }
     val cats = lib.categories.filter { (lib.settings.showAdult || !it.nsfw) && (it.kind == null || it.kind == kind) }
     val header: @Composable () -> Unit = {
@@ -137,7 +141,7 @@ import kotlin.math.roundToInt
                 Chip(lib.settings.libraryDl == "NOT", "☁ Só não baixados") { st.setLibraryDl("NOT") }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip(catSel == "all", "Todas") { setCat("all") }; Chip(catSel == "none", "Sem categoria") { setCat("none") }; Chip(catSel == "fav", "❤ Favoritos") { setCat("fav") }
+                Chip(catSel == "all", "Todas") { setCat("all") }; if (hasNone) Chip(catSel == "none", "Sem categoria") { setCat("none") }; if (hasFav) Chip(catSel == "fav", "❤ Favoritos") { setCat("fav") }
                 cats.forEach { c -> Chip(catSel == "c:${c.name}", c.name) { setCat("c:${c.name}") } }
                 if (lib.settings.showAdult) Chip(catSel == "nsfw", "NSFW") { setCat("nsfw") }
                 AssistChip({ newCat = true }, { Text("＋ Categoria") }) }
@@ -149,7 +153,7 @@ import kotlin.math.roundToInt
     }
     val aniy = LocalAniyomi.current
     Column(Modifier.fillMaxSize()) {
-    if (aniy) AniyomiCatTabs(catSel, cats, lib.settings.showAdult, setCat) { newCat = true }
+    if (aniy) AniyomiCatTabs(catSel, cats, lib.settings.showAdult, hasFav, hasNone, setCat) { newCat = true }
     Box(Modifier.weight(1f)) {
     if (grid) LazyVerticalGrid(GridCells.Adaptive(if (aniy) 110.dp else 150.dp), Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp)) {
@@ -219,7 +223,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
     val isSel = selected?.contains(i.pageUrl) == true
     val toggle = { if (selected != null) { if (!selected.remove(i.pageUrl)) selected.add(i.pageUrl) } }
     Column {
-        Box(Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.IMAGE) 1f else 2 / 3f).clip(RoundedCornerShape(6.dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(2 / 3f).clip(RoundedCornerShape(6.dp))
             .then(if (isSel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)) else Modifier)
             .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() else st.viewing = i }, onLongClick = { toggle() })) {
             Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title, Modifier.fillMaxSize())
@@ -254,7 +258,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
         .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() else st.viewing = i }, onLongClick = { toggle() })) {
         Box {
             Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title,
-                Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.VIDEO) 16 / 9f else if (i.kind == Kind.IMAGE) 1f else 0.72f).clip(RoundedCornerShape(8.dp)))
+                Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
             if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart))
         }
         Text(i.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)

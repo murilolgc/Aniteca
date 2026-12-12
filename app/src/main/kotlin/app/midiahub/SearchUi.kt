@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
     var tagMode by remember { mutableStateOf(false) }   // pesquisar só pela TAG (gênero)
     var showFilters by remember { mutableStateOf(false) }
     val vis = lib.sources.filter { lib.settings.showAdult || !it.adult }
-    val pool = vis.filter { it.kind == kind }
+    val pool = vis.filter { it.has(kind) }
     val favs = pool.filter { it.favorite }.map { it.baseUrl }.toSet()
     val effective: Set<String> = if (pinnedOnly && favs.isNotEmpty()) favs else emptySet()   // vazio = todas as fontes do tipo
     val tick = st.loginTick
@@ -71,8 +71,9 @@ import kotlin.math.roundToInt
     // nomes para completar: pesquisas recentes, biblioteca, o que já foi aberto e o que apareceu na busca
     val suggPool = remember(lib.settings.searchHistory, lib.items, lib.seen, st.results.size) {
         (lib.settings.searchHistory + lib.items.map { it.title } + lib.seen.map { it.title } + st.results.map { it.second.title }).filter { it.isNotBlank() }.distinct() }
-    val shown = st.results.filter { (s, h) -> (lib.settings.showAdult || !h.adult) && s.kind == kind }
-    val rowSrcs: List<Source> = if (st.searchedSources.isNotEmpty()) st.searchedSources.filter { it.kind == kind } else shown.map { it.first }.distinctBy { it.baseUrl }
+    val shown = st.results.filter { (s, h) -> (lib.settings.showAdult || !h.adult) && hitFits(s, h, kind) }
+        .map { (s, h) -> s to (if (h.kind == null && s.kindList.size > 1) h.copy(kind = kind) else h) }   // fonte de vários tipos: o resultado sem tipo vale para a aba em que está
+    val rowSrcs: List<Source> = if (st.searchedSources.isNotEmpty()) st.searchedSources.filter { it.has(kind) } else shown.map { it.first }.distinctBy { it.baseUrl }
     val bySource = remember(shown, rowSrcs, onlyResults) {
         val g = shown.groupBy { it.first.baseUrl }
         rowSrcs.map { s -> s to (g[s.baseUrl]?.map { it.second } ?: emptyList()) }.filter { !onlyResults || it.second.isNotEmpty() } }
@@ -167,7 +168,7 @@ import kotlin.math.roundToInt
         // barra de pesquisa: sempre no topo
         Column(Modifier.onSizeChanged { pinnedPx = it.height.toFloat() }.background(MaterialTheme.colorScheme.background)) {
             Row(Modifier.fillMaxWidth().horizontalScroll(typeScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(Kind.VIDEO, Kind.COMIC, Kind.IMAGE).forEach { k ->
+                listOf(Kind.VIDEO, Kind.COMIC).forEach { k ->
                     Chip(kind == k, kindLabel(k)) { if (kind != k) { kind = k; st.expanded = null; if (q.isNotBlank()) go() } }
                 }
             }

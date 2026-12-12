@@ -29,13 +29,15 @@ private fun CItem.cats(): List<String> {
 }
 
 private fun kindOf(s: String) = Kind.entries.firstOrNull { it.name == s } ?: Kind.VIDEO
+/** Na nuvem o tipo da fonte é um texto: "VIDEO" ou, se tiver mais de um, "VIDEO,COMIC" (versões antigas leem só o primeiro... ou caem em vídeo, sem travar). */
+private fun kindsOf(s: String): List<Kind> = s.split(",").mapNotNull { p -> Kind.entries.firstOrNull { it.name == p.trim() } }.ifEmpty { listOf(Kind.VIDEO) }
 
 /** Junta o que veio da nuvem com o local. Categoria/NSFW e progresso: vence o mais recente. */
 fun Library.merge(r: Remote): Library {
     fun gone(t: String, k: String) = "$t|$k" in pendingDeletes
     val sKeys = sources.map { it.baseUrl }.toSet()
     val addS = r.sources.filter { it.base_url !in sKeys && !gone("sources", it.base_url) }
-        .map { Source(it.base_url, it.name, it.search_template, kindOf(it.kind), it.adult, browserSearch = it.browser_search, favorite = it.favorite) }
+        .map { val ks = kindsOf(it.kind); Source(it.base_url, it.name, it.search_template, ks.first(), it.adult, browserSearch = it.browser_search, favorite = it.favorite, extraKinds = ks.drop(1)) }
     val cKeys = categories.map { it.name }.toSet()
     val addC = r.categories.filter { it.name !in cKeys && !gone("categories", it.name) }.map { Category(it.name, it.nsfw) }
     val rItems = r.items.associateBy { it.page_url }
@@ -58,5 +60,5 @@ fun Library.merge(r: Remote): Library {
         .map { Progress(it.page_url, it.position_ms, it.page_index, it.updated_ms, it.duration_ms, it.total, it.done, it.parent, it.label) }
     val rt = r.prefs.firstOrNull { it.key == "theme" }
     val st = if (rt != null && rt.updated_ms > settings.themeMs && (rt.value == "TOMATO" || rt.value == "ORIGINAL")) settings.copy(theme = rt.value, themeMs = rt.updated_ms) else settings
-    return copy(sources = sources + addS, categories = categories + addC, items = mergedI + addI, progress = mergedP + addP, settings = st)
+    return copy(sources = sources + addS, categories = categories + addC, items = (mergedI + addI).filter { it.kind != Kind.IMAGE }, progress = mergedP + addP, settings = st)
 }

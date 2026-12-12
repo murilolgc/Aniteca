@@ -7,8 +7,8 @@ fun fmtTime(ms: Long): String {
 }
 fun fmtNum(d: Double): String = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
 /** Nome do tipo na busca e nas fontes: Anime, Mangá ou Imagem. */
-fun kindLabel(k: Kind): String = when (k) { Kind.VIDEO -> "Anime"; Kind.COMIC -> "Mangá"; Kind.IMAGE -> "Imagem" }
-fun kindName(k: Kind): String = when (k) { Kind.VIDEO -> "Vídeo"; Kind.COMIC -> "Quadrinho"; Kind.IMAGE -> "Imagem" }
+fun kindLabel(k: Kind): String = when (k) { Kind.VIDEO -> "Anime"; Kind.COMIC, Kind.IMAGE -> "Mangá" }
+fun kindName(k: Kind): String = when (k) { Kind.VIDEO -> "Vídeo"; Kind.COMIC, Kind.IMAGE -> "Quadrinho" }
 
 private val epWord = Regex("""^(.*?)[\s\-–—:|·.]*(?:\b(?:epis[oó]dio|episode|ep|cap[ií]tulo|cap|chapter|ch)|#)\.?\s*0*(\d+(?:[.,]\d+)?)\b""", RegexOption.IGNORE_CASE)
 private val tailNum = Regex("""^(.*\D)\s+0*(\d{1,4}(?:[.,]\d+)?)\s*$""")

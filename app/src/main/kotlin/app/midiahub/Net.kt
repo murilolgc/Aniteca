@@ -134,7 +134,7 @@ object Net {
         val i = if (imgExt.containsMatchIn(href) || imgRx.containsMatchIn(t)) 2 else 0
         val m = maxOf(v, c, i); if (m == 0) return null
         if (listOf(v, c, i).count { it == m } > 1) return null
-        return if (v == m) Kind.VIDEO else if (c == m) Kind.COMIC else Kind.IMAGE
+        return if (v == m) Kind.VIDEO else if (c == m) Kind.COMIC else null   // sinal só de imagem: não decide
     }
     private fun cardBox(a: Element): Element {
         val cands = listOfNotNull(a.parent()?.parent(), a.parent())
@@ -781,7 +781,7 @@ object Net {
         if (rxC.containsMatchIn(site)) c += 3
         if (rxI.containsMatchIn(site)) im += 2
         when (hostKind(base)) { Kind.VIDEO -> v += 8; Kind.COMIC -> c += 8; else -> {} }   // o nome do site decide em caso de dúvida
-        val kind = listOf(Kind.VIDEO to v, Kind.COMIC to c, Kind.IMAGE to im).maxByOrNull { it.second }?.takeIf { it.second > 0 }?.first
+        val kind = listOf(Kind.VIDEO to v, Kind.COMIC to (c + im)).maxByOrNull { it.second }?.takeIf { it.second > 0 }?.first   // site de imagens vira quadrinho (não existe mais o tipo Imagem)
         val meta = d.select("meta").any { it.attr("name").equals("rating", true) && it.attr("content").lowercase().let { x -> "adult" in x || "mature" in x || "rta-5042" in x } }
         val guarded = NsfwGuard.analyzeHits(hits.take(12), base)   // mini IA: texto + miniaturas dos primeiros resultados
         val adultImg = guarded.count { it.adult }
