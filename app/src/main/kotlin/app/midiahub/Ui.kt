@@ -687,7 +687,7 @@ private fun DrawScope.drawPhoneIcon() {
                     }
                     suspend fun tryVideo(): Boolean {
                         cands = backend.resolveVideos(url)
-                        if (cands.isNotEmpty()) return true
+                        if (cands.isNotEmpty()) { Net.streamRef[cands.first()]?.let { playRef = it }; return true }   // o servidor do vídeo confere o Referer da página/player onde ele apareceu
                         if (isEpisode) return false
                         var e = backend.episodes(url)
                         if (e.isEmpty()) backend.renderedHtml(url)?.let { html -> e = Net.episodesFromHtml(html, url) }
@@ -696,7 +696,9 @@ private fun DrawScope.drawPhoneIcon() {
                     }
                     suspend fun tryComic(): Boolean {
                         var pg = backend.resolvePages(url)
-                        if (pg.size < 6 && !isEpisode) { val e = backend.episodes(url); if (e.size >= 3) { eps = e; return true } }
+                        // poucas páginas: pode ser uma obra com vários capítulos (inclusive atrás de "Ver mais"/"Ver tudo"): junta tudo e mostra como lista de capítulos
+                        if (pg.size < 6 && !isEpisode) { val e = backend.chapters(url); if (e.size >= 3) { eps = e; return true } }
+                        if (pg.size >= 3 && pg.size < 60) { val full = backend.fullPages(url); if (full.size > pg.size) pg = full }   // "Carregar mais" dentro do capítulo
                         if (pg.size < 3) { val col = backend.collectPaged(url); if (col.size >= 3) pg = col }
                         if (pg.size < 3) backend.renderedHtml(url)?.let { html ->
                             val p2 = Net.pagesFromHtml(html, url)

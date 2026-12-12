@@ -44,7 +44,7 @@ object DownloadCenter {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val runs = ConcurrentHashMap<String, Run>()
-    private val gate = Semaphore(3)
+    private val gate = Semaphore(2)   // 2 por vez: com 3 ou mais juntos, muitos sites respondem 403/429 e o app acaba bloqueado
     private val lock = Any()
 
     var running by mutableStateOf<Set<String>>(emptySet())
@@ -85,19 +85,22 @@ object DownloadCenter {
                     if (run.cancelled) throw DlCancelled()
                     backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "RUN", dlHeight = maxHeight) else it }) }
                     var attempt = 0; var bestPct = -1f
-                    while (true) {   // queda de conexão: espera e tenta de novo, retomando de onde parou (até 12 vezes seguidas sem avançar)
+                    delay(kotlin.random.Random.nextLong(250, 1100))   // largada escalonada: vários pedidos no mesmo segundo parecem robô e o site bloqueia
+                    while (true) {   // erro de rede/HTTP: espera e tenta de novo (o app troca o disfarce do pedido e procura o link do vídeo de novo)
                         try { path = backend.download(item, maxHeight) { f -> if (run.cancelled) throw DlCancelled(); progress[url] = f }; break }
                         catch (e: java.io.IOException) {
+                            val code = (e as? Net.HttpFail)?.code
                             val p = progress[url] ?: 0f
                             if (p > bestPct + 0.02f) { bestPct = p; attempt = 0 }      // andou: zera a contagem de falhas
-                            if (run.cancelled || ++attempt > 12) throw e
-                            delay(minOf(30_000L, 2000L * attempt))
+                            val max = when { code == 401 || code == 403 -> 5; code == 404 || code == 410 -> 2; code == 429 || (code ?: 0) >= 500 -> 8; else -> 12 }
+                            if (run.cancelled || ++attempt > max) throw e
+                            delay(when { code == 401 || code == 403 -> 2500L * attempt; code == 429 || (code ?: 0) >= 500 -> minOf(60_000L, 6000L * attempt); else -> minOf(30_000L, 2000L * attempt) })
                         }
                     }
                 }
             } catch (e: DlCancelled) {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
-            } catch (e: Exception) { failure = e.message ?: e.javaClass.simpleName }
+            } catch (e: Exception) { failure = explain(e) }
             val pct = progress[url] ?: 0f
             val fin = path
             backend.mutate { l -> l.copy(items = l.items.map { i ->
@@ -110,6 +113,18 @@ object DownloadCenter {
             if (run.cancelled && cur == null) backend.discardDownload(item)   // cancelou: nada fica ocupando espaço
             if (cur === run || cur == null) { runs.remove(url, run); mark(url, false); progress.remove(url) }
             if (failure != null && !run.cancelled) warn(item, failure + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
+        }
+    }
+
+    /** Texto claro para o aviso de "Download interrompido" (em vez de só "HTTP 403"). */
+    private fun explain(e: Exception): String {
+        val code = (e as? Net.HttpFail)?.code
+        return when {
+            code == 401 || code == 403 -> "o site recusou o download (HTTP $code), mesmo depois de tentar de 4 jeitos diferentes. Abra o item no app uma vez (assim o app pega a sessão do site) e toque no botão azul"
+            code == 404 || code == 410 -> "o arquivo não existe mais nesse endereço (HTTP $code): o link mudou. Abra o item no app para ele achar o endereço novo e toque no botão azul"
+            code == 429 -> "o site pediu para ir mais devagar (HTTP 429). Espere um pouco e toque no botão azul"
+            code != null && code >= 500 -> "o servidor do site está com problema (HTTP $code). Tente de novo mais tarde pelo botão azul"
+            else -> e.message ?: e.javaClass.simpleName
         }
     }
 

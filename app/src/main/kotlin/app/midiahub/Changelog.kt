@@ -4,6 +4,14 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.2",
+        added = listOf("Mangá: o app agora abre os botões \"Ver mais\" / \"Ver tudo\" / \"Carregar mais\" da página da obra e junta todos os capítulos numa lista (como nos episódios do anime), mesmo quando os capítulos têm nome livre",
+            "Mangá: dentro do capítulo, se a página tem \"Carregar mais\", o app abre isso e junta as páginas que faltavam"),
+        changed = listOf("Downloads (vídeo e mangá): quando o site responde 403, o app tenta de novo com outros jeitos de pedir o arquivo (Referer do player, Origin, sem Referer) e lembra o que funcionou para os próximos",
+            "Downloads de vídeo: usa o Referer do player/página onde o vídeo apareceu; se não acha o vídeo, procura de novo e depois no navegador interno",
+            "Vários downloads: 2 por vez, largada escalonada e mais tentativas para 403/429, com aviso mais claro do que aconteceu",
+            "Player: ícones e botões todos brancos e sem fundo (cadeado e pausar incluídos), com escurecimento preto atrás e o nome do vídeo no topo"),
+        removed = emptyList()),
     Version("0.16.1",
         added = emptyList(),
         changed = listOf("Importar do Aniyomi: agora lê também a parte de animes do backup (antes só entravam os mangás) e mostra quantos mangás e animes achou",

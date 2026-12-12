@@ -40,6 +40,10 @@ interface Backend {
     suspend fun resolveVideos(pageUrl: String): List<String>
     suspend fun resolveImages(pageUrl: String): List<String>
     suspend fun episodes(pageUrl: String): List<Episode>
+    /** Capítulos de um mangá: segue "Ver tudo", clica em "Ver mais" no navegador interno e aceita capítulos com nome livre. */
+    suspend fun chapters(pageUrl: String): List<Episode>
+    /** Páginas de um capítulo, completas: se a página tem "Ver mais"/"Carregar mais", abre isso e junta tudo. */
+    suspend fun fullPages(pageUrl: String): List<String>
     suspend fun itemLooksAdult(url: String): Boolean
     /** Mini IA +18: marca os resultados que parecem conteúdo adulto (texto e miniatura). */
     suspend fun guard(hits: List<Hit>, referer: String): List<Hit>

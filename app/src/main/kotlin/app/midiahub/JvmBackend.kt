@@ -127,6 +127,27 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun discoverCategories(base: String) = io { Net.discoverCategories(base, cookieFor(base)) }
     override suspend fun resolveVideo(pageUrl: String) = io { Net.resolveVideo(pageUrl, cookieFor(pageUrl)) }
     override suspend fun resolvePages(pageUrl: String) = io { Net.resolvePages(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun chapters(pageUrl: String): List<Episode> {
+        val ck = cookieFor(pageUrl)
+        val stat = io { runCatching { Net.episodes(pageUrl, ck, loose = true) }.getOrDefault(emptyList()) }
+        val d = io { runCatching { Net.html(pageUrl, ck) }.getOrNull() }
+        if (d != null && !Net.hasExpander(d) && stat.size >= 3) return stat
+        // a lista está escondida atrás de "Ver mais"/"Ver tudo" (botão com JavaScript) ou veio curta: abre no navegador interno, clicando nos botões
+        val r = WebSearch.render(pageUrl, ck, expand = true) ?: return stat
+        val dyn = io { runCatching { Net.episodesFromHtml(r.html, r.url.ifBlank { pageUrl }, loose = true) }.getOrDefault(emptyList()) }
+        val all = LinkedHashMap<String, Episode>()
+        (dyn + stat).forEach { all.putIfAbsent(it.url, it) }
+        return all.values.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+    }
+    override suspend fun fullPages(pageUrl: String): List<String> {
+        val ck = cookieFor(pageUrl)
+        val stat = io { runCatching { Net.resolvePages(pageUrl, ck) }.getOrDefault(emptyList()) }
+        val d = io { runCatching { Net.html(pageUrl, ck) }.getOrNull() }
+        if (d != null && !Net.hasExpander(d)) return stat
+        val r = WebSearch.render(pageUrl, ck, expand = true) ?: return stat
+        val dyn = io { runCatching { Net.pagesFromHtml(r.html, r.url.ifBlank { pageUrl }) }.getOrDefault(emptyList()) }
+        return if (dyn.size > stat.size) dyn else stat
+    }
 
     // ---- downloads (armazenamento privado do app, sem pastas para configurar) ----
     private fun sha(s: String) = MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }.take(16)
@@ -135,15 +156,19 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
      * Baixa para "arquivo.part" e só então renomeia: se a conexão cair, o pedaço fica e o download RETOMA de onde parou (Range).
      * Se o arquivo final já existe (página de quadrinho baixada antes), pula.
      */
-    private fun get(url: String, out: File, referer: String, onBytes: (Long, Long) -> Unit = { _, _ -> }) {
+    private fun get(url: String, out: File, referer: String, cookie: String, onBytes: (Long, Long) -> Unit = { _, _ -> }) {
         if (out.exists() && out.length() > 0) { onBytes(out.length(), out.length()); return }
         val part = File(out.path + ".part")
-        val have = if (part.exists()) part.length() else 0L
-        var rq = Net.req(url, cookieFor(referer), referer)
-        if (have > 0) rq = rq.newBuilder().header("Range", "bytes=$have-").build()
-        Net.dlHttp.newCall(rq).execute().use { r ->
+        val strat = Net.dlStrategy(url)
+        var have = if (part.exists()) part.length() else 0L
+        if (have > 0 && strat != 0) { part.delete(); have = 0L }   // com o disfarce trocado o pedido vai sem "Range": este arquivo recomeça
+        Net.dlHttp.newCall(Net.dlReq(url, cookie, referer, strat, have)).execute().use { r ->
             if (r.code == 416) { part.renameTo(out); return }   // o pedaço já era o arquivo inteiro
-            if (!r.isSuccessful) { if (r.code in setOf(401, 403, 408, 410, 429) || r.code >= 500) throw java.io.IOException("HTTP ${r.code}") else error("HTTP ${r.code}") }
+            if (!r.isSuccessful) {
+                if (r.code == 401 || r.code == 403 || r.code == 429) Net.dlDenied(url, strat)   // a próxima tentativa já vai com outro disfarce
+                throw Net.HttpFail(r.code)
+            }
+            Net.dlWorked(url, strat)
             val body = r.body!!
             val resumed = have > 0 && r.code == 206
             val start = if (resumed) have else 0L
@@ -157,27 +182,34 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         if (out.exists()) out.delete()
         if (!part.renameTo(out)) error("Não consegui gravar o arquivo baixado.")
     }
-    override suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String = io {
+    override suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String {
         var last = -1f
         fun report(f: Float) { val v = f.coerceIn(0f, 1f); if (v - last >= 0.01f || v >= 1f) { last = v; onProgress(v) } }
         val root = File(dir, "media").apply { mkdirs() }; val key = sha(item.pageUrl)
+        val ck = cookieFor(item.pageUrl)
         if (item.kind == Kind.VIDEO) {
-            val all = Net.resolveVideos(item.pageUrl, cookieFor(item.pageUrl))
-            if (all.isEmpty()) error("Não achei o vídeo nessa página.")
-            val ck = cookieFor(item.pageUrl)
-            val v = Net.pickVariant(Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck), maxHeight)
-                ?: error("Não achei uma versão do vídeo que o app consiga baixar.")
-            if (v.hls) {
-                val out = File(root, "$key.ts"); Net.downloadHls(v.url, out, item.pageUrl, ck) { report(it) }; out.absolutePath
-            } else {
-                val out = File(root, if (v.url.substringBefore('?').endsWith(".webm", true)) "$key.webm" else "$key.mp4")
-                get(v.url, out, item.pageUrl) { done, total -> if (total > 0) report(done.toFloat() / total) }; out.absolutePath
+            // 1) acha o vídeo na página (2 tentativas); 2) se o site só monta o player com JavaScript, abre no navegador interno e procura lá
+            var all = io { Net.resolveVideos(item.pageUrl, ck) }
+            if (all.isEmpty()) { kotlinx.coroutines.delay(1500); all = io { Net.resolveVideos(item.pageUrl, ck) } }
+            if (all.isEmpty()) all = WebSearch.render(item.pageUrl, ck)?.let { w -> io { Net.resolveVideosFromHtml(w.html, w.url.ifBlank { item.pageUrl }, ck) } } ?: emptyList()
+            if (all.isEmpty()) error("Não achei o vídeo nessa página. Abra o episódio no app e toque em ▶ uma vez; se ele tocar, o download volta a funcionar")
+            return io {
+                val v = Net.pickVariant(Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck), maxHeight)
+                    ?: error("Não achei uma versão do vídeo que o app consiga baixar.")
+                val ref = Net.streamRef[v.url] ?: item.pageUrl      // Referer = a página/player onde o vídeo apareceu (não só a página do episódio)
+                if (v.hls) {
+                    val out = File(root, "$key.ts"); Net.downloadHls(v.url, out, ref, ck) { report(it) }; out.absolutePath
+                } else {
+                    val out = File(root, if (v.url.substringBefore('?').endsWith(".webm", true)) "$key.webm" else "$key.mp4")
+                    get(v.url, out, ref, ck) { done, total -> if (total > 0) report(done.toFloat() / total) }; out.absolutePath
+                }
             }
-        } else {
+        }
+        return io {
             val d = File(root, key).apply { mkdirs() }
-            val pages = if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else Net.resolvePages(item.pageUrl, cookieFor(item.pageUrl))
+            val pages = if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else Net.resolvePages(item.pageUrl, ck)
             if (pages.isEmpty()) error("Não achei imagens nessa página.")
-            pages.forEachIndexed { i, u -> get(u, File(d, "p%04d.%s".format(i, ext(u))), item.pageUrl) { done, total ->
+            pages.forEachIndexed { i, u -> get(u, File(d, "p%04d.%s".format(i, ext(u))), item.pageUrl, ck) { done, total ->
                 report((i + (if (total > 0) done.toFloat() / total else 0f)) / pages.size) } }
             d.absolutePath
         }

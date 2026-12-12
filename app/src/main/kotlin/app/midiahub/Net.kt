@@ -29,6 +29,37 @@ object Net {
     fun html(url: String, cookie: String): Document =
         http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
 
+    // ---------- pedidos de download: se o servidor responde 403, o app troca o "disfarce" do pedido e lembra o que funcionou ----------
+    /** Erro de HTTP num download (a central de downloads decide quantas vezes vale tentar de novo, conforme o código). */
+    class HttpFail(val code: Int) : java.io.IOException("HTTP $code")
+    /** Endereço do vídeo -> página (ou player embutido) onde ele foi achado: é o Referer que o servidor do vídeo espera. */
+    val streamRef = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val hostStrat = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private const val STRATS = 4
+    /** Disfarce que está valendo para o servidor desse endereço (0 = o padrão). */
+    fun dlStrategy(url: String): Int = hostStrat[hostOf(url) ?: ""] ?: 0
+    /**
+     * Disfarces: 0 = Referer da página onde o vídeo/imagem apareceu (+ Range para retomar); 1 = Referer + Origin, sem Range;
+     * 2 = Referer do próprio servidor do arquivo; 3 = sem Referer nenhum.
+     */
+    fun dlReq(url: String, cookie: String, referer: String, strat: Int, range: Long = 0L): Request {
+        val b = Request.Builder().url(url).header("User-Agent", UA).header("Accept", "*/*").header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        if (cookie.isNotBlank()) b.header("Cookie", cookie)
+        fun origin(u: String): String? = try { val h = u.toHttpUrl(); h.scheme + "://" + h.host + (if (h.port != 80 && h.port != 443) ":${h.port}" else "") } catch (e: Exception) { null }
+        when (strat % STRATS) {
+            0 -> b.header("Referer", referer)
+            1 -> { b.header("Referer", referer); origin(referer)?.let { b.header("Origin", it) } }
+            2 -> origin(url)?.let { b.header("Referer", "$it/") }
+            else -> { }
+        }
+        if (range > 0 && strat % STRATS == 0) b.header("Range", "bytes=$range-")
+        return b.build()
+    }
+    /** O servidor recusou (401/403/429) com o disfarce [used]: o próximo pedido para esse servidor usa o seguinte. */
+    fun dlDenied(url: String, used: Int) { val h = hostOf(url) ?: return; hostStrat.compute(h) { _, cur -> if ((cur ?: 0) == used) (used + 1) % STRATS else cur } }
+    /** Deu certo com o disfarce [used]: os próximos downloads desse servidor já começam com ele. */
+    fun dlWorked(url: String, used: Int) { val h = hostOf(url) ?: return; if (used != 0 || hostStrat.containsKey(h)) hostStrat[h] = used }
+
     /** Link vivo? Erro de conexão, 404/410/5xx ou redirecionamento para outro domínio = aviso de link obsoleto. */
     fun check(url: String, cookie: String): Health = if (Social.handles(url)) Health.Ok else try {
         http.newCall(req(url, cookie)).execute().use { r ->
@@ -437,23 +468,34 @@ object Net {
             .sortedBy { if (it.contains(".m3u8", true)) 1 else 0 }
     }
 
+    private fun fetchDoc(url: String, ck: String, ref: String): Document? {
+        repeat(2) { a -> try { return htmlRef(url, ck, ref) } catch (e: Exception) { if (a == 0) Thread.sleep(700) } }
+        return null
+    }
+
     /** Entra no link do vídeo e acha o arquivo; se o vídeo estiver num player embutido (iframe), entra nele também. */
     fun resolveVideos(pageUrl: String, cookie: String): List<String> {
         Social.videos(pageUrl)?.let { return it }
+        return scanVideos(pageUrl, cookie, null)
+    }
+    /** Igual a [resolveVideos], mas partindo do HTML que o navegador interno já montou (sites que só mostram o player depois do JavaScript). */
+    fun resolveVideosFromHtml(html: String, url: String, cookie: String): List<String> = scanVideos(url, cookie, Jsoup.parse(html, url))
+
+    private fun scanVideos(pageUrl: String, cookie: String, first: Document?): List<String> {
         val seen = HashSet<String>()
-        fun scan(url: String, ref: String, depth: Int): List<String> {
+        fun scan(url: String, ref: String, depth: Int, pre: Document? = null): List<String> {
             if (depth > 2 || !seen.add(url)) return emptyList()
             val ck = if (hostOf(url) == hostOf(pageUrl)) cookie else ""
-            val d = try { htmlRef(url, ck, ref) } catch (e: Exception) { return emptyList() }
+            val d = pre ?: fetchDoc(url, ck, ref) ?: return emptyList()
             val direct = streamsIn(d)
-            if (direct.isNotEmpty()) return rank(direct, url, ck)
+            if (direct.isNotEmpty()) return rank(direct, url, ck).also { l -> l.forEach { streamRef[it] = url } }   // o Referer certo é a página/player onde o vídeo apareceu
             val frames = d.select("iframe[src], iframe[data-src]").filter { !inAd(it) }.map { it.absUrl("src").ifBlank { it.absUrl("data-src") } }
                 .filter { it.startsWith("http") && !adHost.containsMatchIn(it) }
                 .sortedByDescending { Regex("embed|player|video|stream|watch|play", RegexOption.IGNORE_CASE).containsMatchIn(it) }
             for (f in frames.take(4)) { val r = scan(f, url, depth + 1); if (r.isNotEmpty()) return r }
             return emptyList()
         }
-        return scan(pageUrl, pageUrl, 0)
+        return scan(pageUrl, pageUrl, 0, first)
     }
     fun resolveVideo(pageUrl: String, cookie: String): String? = resolveVideos(pageUrl, cookie).firstOrNull()
 
@@ -462,10 +504,18 @@ object Net {
     class VVar(val url: String, val height: Int?, val hls: Boolean)
 
     private fun text(u: String, referer: String, cookie: String): String {
-        repeat(2) { a ->
-            try { val t = http.newCall(req(u, cookie, referer)).execute().use { if (it.isSuccessful) it.body?.string() ?: "" else "" }; if (t.isNotBlank()) return t }
-            catch (e: Exception) { }
-            if (a == 0) Thread.sleep(800)
+        val ref = streamRef[u] ?: referer
+        val first = dlStrategy(u)
+        for (a in 0..STRATS) {   // 403: tenta de novo com cada disfarce (Referer da página do player, + Origin, do próprio servidor, nenhum)
+            val s = (first + a) % STRATS
+            try {
+                http.newCall(dlReq(u, cookie, ref, s)).execute().use { r ->
+                    if (r.isSuccessful) { val t = r.body?.string() ?: ""; if (t.isNotBlank()) { dlWorked(u, s); return t } }
+                    else if (r.code == 401 || r.code == 403 || r.code == 429) dlDenied(u, s)
+                    Unit
+                }
+            } catch (e: Exception) { }
+            Thread.sleep(500)
         }
         return ""
     }
@@ -484,6 +534,8 @@ object Net {
                     }
                 } else if (txt.contains("#EXTINF")) out += VVar(u, null, true)
             } else out += VVar(u, Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(u)?.groupValues?.get(1)?.toIntOrNull(), false)
+            val from = streamRef[u] ?: referer
+            out.forEach { v -> if (streamRef[v.url] == null) streamRef[v.url] = from }   // cada versão pede o mesmo Referer do vídeo de onde saiu
         }
         return out
     }
@@ -522,7 +574,9 @@ object Net {
                     "AES-128" -> {
                         val ku = Regex("URI=\"([^\"]+)\"").find(l)?.groupValues?.get(1) ?: error("Chave do vídeo sem endereço.")
                         val full = resolveUrl(url, ku)
-                        key = keys.getOrPut(full) { http.newCall(req(full, cookie, referer)).execute().use { it.body!!.bytes() } }
+                        key = keys.getOrPut(full) { val st = dlStrategy(full); http.newCall(dlReq(full, cookie, referer, st)).execute().use { r ->
+                            if (!r.isSuccessful) { if (r.code == 401 || r.code == 403 || r.code == 429) dlDenied(full, st); throw HttpFail(r.code) }
+                            dlWorked(full, st); r.body!!.bytes() } }
                         iv = Regex("IV=0[xX]([0-9a-fA-F]+)").find(l)?.groupValues?.get(1)?.padStart(32, '0')?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
                     }
                     else -> error("Esse vídeo usa criptografia que o app não abre ($method): por enquanto só dá para assistir online.")
@@ -545,23 +599,26 @@ object Net {
             var last: Exception? = null
             repeat(6) { a ->
                 try {
-                    var data = dlHttp.newCall(req(sg.url, cookie, referer)).execute().use { r -> if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}"); r.body!!.bytes() }
+                    val st = dlStrategy(sg.url)
+                    var data = dlHttp.newCall(dlReq(sg.url, cookie, referer, st)).execute().use { r ->
+                        if (!r.isSuccessful) { if (r.code == 401 || r.code == 403 || r.code == 429) dlDenied(sg.url, st); throw HttpFail(r.code) }
+                        dlWorked(sg.url, st); r.body!!.bytes() }
                     if (sg.key != null) {
                         val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
                         c.init(javax.crypto.Cipher.DECRYPT_MODE, javax.crypto.spec.SecretKeySpec(sg.key, "AES"), javax.crypto.spec.IvParameterSpec(sg.iv))
                         data = c.doFinal(data)
                     }
                     return data
-                } catch (e: java.io.IOException) { last = e; Thread.sleep(minOf(8000L, 900L * (a + 1))) }
+                } catch (e: java.io.IOException) { last = e; if ((e as? HttpFail)?.code == 404 && a >= 1) throw e; Thread.sleep(minOf(8000L, 900L * (a + 1))) }
             }
             throw last ?: java.io.IOException("Falha ao baixar um pedaço do vídeo.")
         }
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(3)   // 3 pedaços por vez: com 4 e vários downloads juntos, o servidor costuma responder 403/429
         try {
             java.io.FileOutputStream(part, start > 0).use { o ->
                 var n = start
                 while (n < segs.size) {
-                    val futs = segs.subList(n, minOf(n + 4, segs.size)).map { sg -> pool.submit<ByteArray> { fetch(sg) } }
+                    val futs = segs.subList(n, minOf(n + 3, segs.size)).map { sg -> pool.submit<ByteArray> { fetch(sg) } }
                     for (f in futs) {
                         val data = try { f.get() } catch (e: java.util.concurrent.ExecutionException) { throw (e.cause ?: e) }
                         o.write(data); bytes += data.size; n++
@@ -718,26 +775,76 @@ object Net {
 
     // ---------- séries: episódios dentro da página ----------
     /** Página de série (sem vídeo, só uma lista): acha os links de episódio/capítulo e ordena pelo número. */
-    /** Varre TODAS as páginas de episódios que o site oferece (segue o "próxima página" até não aparecer episódio novo). */
-    fun episodes(pageUrl: String, cookie: String): List<Episode> {
-        var d = html(pageUrl, cookie); var url = pageUrl
-        val all = LinkedHashMap<String, Episode>(); val visited = HashSet<String>(); visited.add(pageUrl)
-        var n = 0
-        while (true) {
-            val before = all.size
-            for (e in episodesFrom(d, url)) all.putIfAbsent(e.url, e)
-            if (n > 0 && all.size == before) break            // a página seguinte não trouxe nada novo
-            val nx = nextPage(d, url) ?: break
-            if (!visited.add(nx) || ++n >= 60) break
-            d = try { html(nx, cookie) } catch (e: Exception) { break }
-            url = nx
+    // ---------- botões "Ver mais" / "Ver tudo" / "Carregar mais" ----------
+    private val expandRx = Regex("^(ver|mostrar|exibir|carregar|load|show|view|see|expandir)\\s*(mais|tudo|todos|todas|all|more)\\b|^(todos|all)\\s+(os\\s+)?(cap[ií]tulos|chapters|epis[oó]dios)|^mais\\s+cap[ií]tulos|^more\\s+chapters", RegexOption.IGNORE_CASE)
+    /** Botões/links que expandem a lista ("Ver mais", "Ver tudo", "Carregar mais capítulos"...); os de comentários ficam de fora. */
+    private fun expanders(d: Document): List<Element> = d.select("a, button, summary, span, div, li, p, [role=button]").filter { e ->
+        val t = (if (e.tagName() in setOf("a", "button", "summary")) e.text() else e.ownText()).trim()
+        t.length in 3..40 && expandRx.containsMatchIn(t) && !t.contains("coment", true) && e.closest("nav, header, footer, aside") == null
+    }
+    fun hasExpander(d: Document): Boolean = expanders(d).isNotEmpty()
+    /** "Ver tudo" que é um link de verdade (abre outra página com a lista inteira): o app segue sozinho. */
+    private fun expandLinks(d: Document, pageUrl: String): List<String> {
+        val host = hostOf(pageUrl)
+        return expanders(d).filter { it.tagName() == "a" }.map { it.absUrl("href") }
+            .filter { it.isNotBlank() && !it.startsWith("javascript") && !it.endsWith("#") && !it.contains("#") && hostOf(it) == host && it.trimEnd('/') != pageUrl.trimEnd('/') }
+            .distinct().take(2)
+    }
+
+    /** Varre TODAS as páginas de episódios que o site oferece (segue o "próxima página" e os links "Ver tudo" até não aparecer episódio novo). */
+    fun episodes(pageUrl: String, cookie: String, loose: Boolean = false): List<Episode> {
+        val all = LinkedHashMap<String, Episode>(); val visited = HashSet<String>()
+        fun scan(start: String): Document {
+            var d = html(start, cookie); var url = start; visited.add(start)
+            val head = d; var n = 0
+            while (true) {
+                val before = all.size
+                for (e in episodesFrom(d, url, loose)) all.putIfAbsent(e.url, e)
+                if (n > 0 && all.size == before) break            // a página seguinte não trouxe nada novo
+                val nx = nextPage(d, url) ?: break
+                if (!visited.add(nx) || ++n >= 60) break
+                d = try { html(nx, cookie) } catch (e: Exception) { break }
+                url = nx
+            }
+            return head
         }
+        val head = scan(pageUrl)
+        for (l in expandLinks(head, pageUrl)) { if (l in visited) continue; try { scan(l) } catch (e: Exception) { } }
         return all.values.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
     }
 
-    fun episodesFromHtml(html: String, url: String): List<Episode> = episodesFrom(Jsoup.parse(html, url), url)
+    fun episodesFromHtml(html: String, url: String, loose: Boolean = false): List<Episode> = episodesFrom(Jsoup.parse(html, url), url, loose)
 
-    private fun episodesFrom(d: Document, pageUrl: String): List<Episode> {
+    /**
+     * Capítulos de mangá com nome livre ("Saipuni! 10-genme", "Oil and Fire"...): sem a palavra capítulo/episódio no texto nem número no fim do endereço.
+     * Só vale em página de quadrinho sem páginas para ler. Pega o maior grupo de links na mesma pasta (de preferência dentro da pasta desta obra).
+     */
+    private fun looseChapters(clean: Document, pageUrl: String): List<Episode> {
+        val host = hostOf(pageUrl)
+        val bad = Regex("/(tags?|categor(?:y|ies|ia|ias)|genres?|g[eê]neros?|authors?|autor(?:es)?|artists?|characters?|parod(?:y|ies)|groups?|page|search|busca|login|register|contact|about|dmca|privacy|terms)(/|$)|[?&](s|q|search|page|paged)=", RegexOption.IGNORE_CASE)
+        val navTxt = Regex("^(home|in[ií]cio|login|registrar|entrar|contato|sobre|anterior|pr[óo]xim[ao]?|previous|prev|next|voltar|back|top|topo)$", RegexOption.IGNORE_CASE)
+        val cands = clean.select("a[href]").filter { a ->
+            val h = a.absUrl("href"); val t = (a.text().ifBlank { a.selectFirst("img[alt]")?.attr("alt") ?: "" }).trim()
+            h.isNotBlank() && !h.startsWith("javascript") && !h.contains("#") && hostOf(h) == host && h.trimEnd('/') != pageUrl.trimEnd('/') &&
+                t.isNotBlank() && t.length <= 120 && !navTxt.matches(t) && !expandRx.containsMatchIn(t) && !bad.containsMatchIn(h) &&
+                !imgExt.containsMatchIn(h) && (runCatching { java.net.URI(h).path }.getOrNull() ?: "").trim('/').split('/').size >= 2
+        }
+        if (cands.size < 3) return emptyList()
+        val main = mainGroup(cands)
+        val groups = main.groupBy { dirOf(it.absUrl("href")) }.filter { it.value.size >= 3 }
+        if (groups.isEmpty()) return emptyList()
+        val mine = pageUrl.substringBefore('?').trimEnd('/')
+        val pick = (groups.filterKeys { it.startsWith(mine) }.takeIf { it.isNotEmpty() } ?: groups).values.maxByOrNull { it.size } ?: return emptyList()
+        val lastNum = Regex("(\\d+(?:[.,]\\d+)?)(?!.*\\d)")
+        val rows = pick.map { a ->
+            val h = a.absUrl("href"); val t = (a.text().ifBlank { a.selectFirst("img[alt]")?.attr("alt") ?: "" }).trim()
+            Triple(t, h, lastNum.find(t)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull())
+        }.distinctBy { it.second }
+        val numbered = rows.count { it.third != null } >= rows.size * 0.8 && rows.mapNotNull { it.third }.distinct().size >= rows.size * 0.8
+        return rows.mapIndexed { i, r -> Episode(r.first, r.second, if (numbered) r.third ?: (i + 1).toDouble() else (i + 1).toDouble()) }
+    }
+
+    private fun episodesFrom(d: Document, pageUrl: String, loose: Boolean = false): List<Episode> {
         val clean = Jsoup.parse(d.outerHtml(), d.location())
         clean.allElements.filter { isJunk(it) }.forEach { try { it.remove() } catch (e: Exception) { } }
         val epRx = Regex("(?:epis[oó]dio|episode|\\bep\\b|cap[ií]tulo|\\bcap\\b|chapter|\\bch\\b)[\\s._#:-]*0*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
@@ -750,14 +857,14 @@ object Net {
                 (epRx.containsMatchIn(t) || epRx.containsMatchIn(h) ||
                     (tailRx.containsMatchIn(h.substringBefore('?')) && t.any { it.isLetter() } && t.any { it.isDigit() } && t.length <= 60))
         }
-        if (cands.size < 2) return emptyList()
+        if (cands.size < 2) return if (loose) looseChapters(clean, pageUrl) else emptyList()
         val main = if (cands.size >= 3) mainGroup(cands) else cands
         fun num(t: String, h: String): Double? =
             epRx.find(t)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                 ?: epRx.find(h)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                 ?: tailRx.find(h.substringBefore('?'))?.groupValues?.get(1)?.toDoubleOrNull()
         val eps = main.map { a -> val t = a.text().trim(); val h = a.absUrl("href"); Episode(t, h, num(t, h)) }.distinctBy { it.url }
-        if (eps.size < 2) return emptyList()
+        if (eps.size < 2) return if (loose) looseChapters(clean, pageUrl) else emptyList()
         return eps.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
     }
 

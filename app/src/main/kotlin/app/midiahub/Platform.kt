@@ -334,8 +334,29 @@ object WebSearch {
     internal fun dec(raw: String?): String = try { (JSONTokener(raw ?: "null").nextValue() as? String) ?: "" } catch (e: Exception) { raw?.trim('"') ?: "" }
 
     /** Abre a página num navegador invisível, rola até o fim (para carregar o que é preguiçoso) e devolve o HTML já montado pelo JavaScript. */
+    /** Clica em "Ver mais", "Ver tudo", "Carregar mais"... (botões de JavaScript); links de verdade o app segue sozinho, então esses não são clicados. */
+    private val CLICK_MORE = """
+(function(){
+  var rx=/^(ver|mostrar|exibir|carregar|load|show|view|see|expandir)\s*(mais|tudo|todos|todas|all|more)\b|^(todos|all)\s+(os\s+)?(cap[ií]tulos|chapters|epis[oó]dios)|^mais\s+cap[ií]tulos|^more\s+chapters/i;
+  var n=0, els=document.querySelectorAll('a,button,summary,span,div,li,p,[role=button]');
+  for(var i=0;i<els.length;i++){
+    var e=els[i]; var leaf=(e.children.length==0||['A','BUTTON','SUMMARY'].indexOf(e.tagName)>=0);
+    var t=(leaf?e.textContent:'').trim();
+    if(t.length<3||t.length>40||!rx.test(t)||/coment/i.test(t))continue;
+    if(e.closest&&e.closest('nav,header,footer,aside'))continue;
+    var r=e.getBoundingClientRect(); if(r.width<=0||r.height<=0)continue;
+    var href=e.getAttribute?e.getAttribute('href'):null;
+    if(href&&href.charAt(0)!='#'&&href.indexOf('javascript')!=0)continue;
+    try{e.click();n++;}catch(x){}
+    if(n>=3)break;
+  }
+  return n;
+})()
+"""
+
+    /** [expand]: além de rolar até o fim, clica nos botões "Ver mais/Ver tudo/Carregar mais" até a lista parar de crescer. */
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun render(url: String, cookie: String): Result? = withContext(Dispatchers.Main) {
+    suspend fun render(url: String, cookie: String, expand: Boolean = false): Result? = withContext(Dispatchers.Main) {
         val wv = WebView(appCtx)
         val loaded = Channel<String>(Channel.UNLIMITED)
         try {
@@ -361,8 +382,9 @@ object WebSearch {
             wv.loadUrl(url)
             withTimeoutOrNull(20000) { loaded.receive() } ?: return@withContext null
             var lastKey = ""; var stable = 0; val t0 = SystemClock.uptimeMillis()
-            while (SystemClock.uptimeMillis() - t0 < 14000) {
+            while (SystemClock.uptimeMillis() - t0 < (if (expand) 30000 else 14000)) {
                 eval(wv, "window.scrollTo(0, document.body.scrollHeight)")
+                if (expand) { eval(wv, CLICK_MORE); delay(500) }
                 delay(700)
                 val raw = dec(eval(wv, "document.querySelectorAll('img').length+'~~'+document.querySelectorAll('a').length+'~~'+(document.body?document.body.innerText.length:0)"))
                 if (raw == lastKey) stable++ else { stable = 0; lastKey = raw }

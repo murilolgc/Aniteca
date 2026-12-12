@@ -1,5 +1,10 @@
-Aniteca 0.16.1
+Aniteca 0.16.2
 
+- Mangá: abre "Ver mais" / "Ver tudo" / "Carregar mais" e junta todos os capítulos numa lista, como nos episódios do anime (também com capítulos de nome livre).
+- Downloads: corrigido o erro 403 (tenta outros jeitos de pedir o arquivo e lembra o que funcionou); vídeo usa o Referer certo do player; se não acha o vídeo, procura de novo e no navegador interno. Vários downloads: 2 por vez, largada escalonada.
+- Player: tudo branco e sem fundo colorido (cadeado e pausar), escurecimento preto com o nome do vídeo.
+
+Da 0.16.1:
 - Importar do Aniyomi: agora lê também a parte de animes do backup (antes só entravam os mangás). O app mostra quantos mangás e animes achou no arquivo.
 - Nomes: "Quadrinho" virou "Mangá" e "Vídeo" virou "Anime" nos dois temas.
 
