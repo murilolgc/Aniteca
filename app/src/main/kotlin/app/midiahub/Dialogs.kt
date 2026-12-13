@@ -118,13 +118,14 @@ import kotlin.math.roundToInt
 /** Pergunta a qualidade do download de vídeo; numa série, vale para todos os episódios da lista. */
 @Composable fun QualityDialog(st: AppState, req: QualityReq) {
     var sel by remember { mutableStateOf(0) }
-    val opts = listOf(0 to "Qualidade original", 1050 to "1050p", 750 to "750p", 450 to "450p")
+    // só as qualidades que a página realmente oferece (a maior vale como "melhor": 0 = sem limite)
+    val opts = req.heights.mapIndexed { i, h -> (if (i == 0) 0 else h) to (if (i == 0) "${h}p (melhor)" else "${h}p") }
     AlertDialog({ st.qualityReq = null }, title = { Text("Baixar em qual qualidade?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (req.items.size > 1) Text("Vale para os ${req.items.size} itens da lista.", style = MaterialTheme.typography.labelMedium)
             opts.forEach { (h, label) -> Row(Modifier.fillMaxWidth().clickable { sel = h }, verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(sel == h, { sel = h }); Text(label) } }
-            Text("Se o site só oferecer uma qualidade, ela é usada. Qualidade menor = arquivo menor.", style = MaterialTheme.typography.labelSmall)
+            Text("Qualidade menor = arquivo menor.", style = MaterialTheme.typography.labelSmall)
         } },
         confirmButton = { TextButton({ st.confirmQuality(sel) }) { Text("Baixar") } },
         dismissButton = { TextButton({ st.qualityReq = null }) { Text("Cancelar") } })

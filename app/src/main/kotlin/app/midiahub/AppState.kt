@@ -7,7 +7,7 @@ import kotlinx.coroutines.sync.withPermit
 /** Pergunta "já tenho isso na biblioteca; adicionar mesmo assim?" */
 class DupPrompt(val s: Source, val h: Hit, val cats: List<String>, val existing: Item, val origin: String, val why: String = "")
 /** Pergunta "em que qualidade baixar?" para um ou vários vídeos (numa série, vale para todos). */
-class QualityReq(val items: List<Item>)
+class QualityReq(val items: List<Item>, val heights: List<Int> = emptyList())
 /** Pedido para escolher categorias (várias ao mesmo tempo): [initial] já marcadas, [onDone] recebe as escolhidas. */
 /** Endereços de sites de quadrinhos que são listas de OUTRAS obras (tag, categoria, série, artista...), não uma obra. */
 val collectionUrl = Regex("/(tags?|categor(?:y|ies)|artists?|groups?|parod(?:y|ies)|characters?|series|collections?|genres?|labels?|circles?)/", RegexOption.IGNORE_CASE)
@@ -590,7 +590,13 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         if (todo.isEmpty()) return
         todo.filter { it.kind != Kind.VIDEO }.let { if (it.isNotEmpty()) downloadMany(it, 0) }
         val vids = todo.filter { it.kind == Kind.VIDEO }
-        if (vids.isNotEmpty()) qualityReq = QualityReq(vids)
+        if (vids.isEmpty()) return
+        // só pergunta a qualidade se a página oferece mais de uma (como os botões 1080p/720p/480p de alguns sites); senão baixa direto
+        toast = "Verificando as qualidades disponíveis…"
+        scope.launch {
+            val hs = try { backend.videoQualities(vids.first().pageUrl) } catch (e: Exception) { emptyList() }
+            if (hs.size >= 2) qualityReq = QualityReq(vids, hs) else downloadMany(vids, 0)
+        }
     }
     fun confirmQuality(maxHeight: Int) { val r = qualityReq ?: return; qualityReq = null; downloadMany(r.items, maxHeight) }
 

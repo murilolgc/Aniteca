@@ -1,4 +1,9 @@
-Aniteca 0.16.6
+Aniteca 0.16.7
+
+- Baixar vídeo: só pergunta a qualidade quando a página oferece mais de uma, e mostra só as que existem; se só tem uma, baixa direto.
+- Sites com vários players: o app lê players de JavaScript (inclusive empacotados), vídeos do Blogger e iframes de carregamento preguiçoso, e ignora o vídeo de fundo do player.
+
+Da 0.16.6:
 
 - Download de vídeo: reconhece links de download com código de acesso no fim do endereço (arquivo.mp4/?token=...), que antes eram cortados e davam erro 403.
 - Download de vídeo: lê a qualidade dos botões de download da página (480p, 720p, 1080p...).

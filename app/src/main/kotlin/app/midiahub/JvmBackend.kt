@@ -113,6 +113,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         return viaBrowser(s, q, ck) ?: SearchOut(p, t)
     }
     override suspend fun resolveVideos(pageUrl: String) = io { Net.resolveVideos(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun videoQualities(pageUrl: String): List<Int> = io { Net.qualities(pageUrl, cookieFor(pageUrl)) }
     override suspend fun guard(hits: List<Hit>, referer: String): List<Hit> = io { NsfwGuard.analyzeHits(hits, referer) }
     override suspend fun verifyThumbs(hits: List<Hit>, referer: String): List<Hit> = io { Thumbs.verify(hits, referer) { cookieFor(it) } }
     override suspend fun thumbHash(url: String, referer: String): Long? = io { Similar.hashOf(url, referer) }

@@ -6,6 +6,7 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -421,7 +422,7 @@ object Net {
     private fun unesc(s: String) = s.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&")
     private val adHost = Regex("doubleclick|googlesyndication|googleadservices|adservice|popads|propeller|exoclick|juicyads|trafficjunky|adsterra|onclickads|clickadu|hilltopads|popcash|a-ads|adnxs|taboola|outbrain|mgid|facebook\\.com|twitter\\.com|disqus|google-analytics|gravatar", RegexOption.IGNORE_CASE)
     fun isAdHost(host: String) = AdBlock.enabled && (adHost.containsMatchIn(host) || AdBlock.isAd(host))
-    private val notVideo = Regex("preview|trailer|thumb|sprite|teaser|/ads?/|[-_./]ads?[-_./]|adserver|adsystem|\\bvast\\b|vpaid|preroll|pre-roll|promo|tracking|pixel|imasdk|googleads|advert|sponsor|banner|sample", RegexOption.IGNORE_CASE)
+    private val notVideo = Regex("preview|trailer|thumb|sprite|teaser|/ads?/|[-_./]ads?[-_./]|adserver|adsystem|\\bvast\\b|vpaid|preroll|pre-roll|promo|tracking|pixel|imasdk|googleads|advert|sponsor|banner|sample|/bg\\.mp4", RegexOption.IGNORE_CASE)
     private val adCtx = Regex("(^|[-_ ])(ads?|advert\\w*|banner|sponsor\\w*|popup|vast|vpaid|ima|promo|preroll)([-_ ]|$)", RegexOption.IGNORE_CASE)
     /** O elemento está dentro de um bloco de anúncio (classe ou id com "ad", "banner", "sponsor"...)? */
     private fun inAd(e: Element): Boolean =
@@ -480,7 +481,86 @@ object Net {
     /** Altura (p) lida do texto do botão de download ("MP4 720p"): o nome do arquivo nem sempre diz (ex.: ..._360.mp4). */
     val heightHint = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-    /** Endereços de vídeo achados na página: <video>, <a> de download, meta og:video (só se for vídeo) e links .mp4/.m3u8 no HTML e nos scripts. */
+    // ---------- players em JavaScript (empacotado, "sources: [...]") e Blogger ----------
+    private val packedRx = Regex("""\}\('((?:[^'\\]|\\.)*)',\s*(\d+),\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\.split\('\|'\)""", RegexOption.DOT_MATCHES_ALL)
+    private fun radixVal(w: String, base: Int): Int {
+        if (w.length > 6) return -1
+        var r = 0
+        for (ch in w) {
+            val v = when { ch in '0'..'9' -> ch - '0'; ch in 'a'..'z' -> ch - 'a' + 10; ch in 'A'..'Z' -> ch - 'A' + 36; else -> return -1 }
+            if (v >= base) return -1
+            r = r * base + v
+        }
+        return r
+    }
+    /** Abre scripts "eval(function(p,a,c,k,e,d)...": o código escondido (onde fica o endereço do vídeo) volta como texto. */
+    fun unpackScript(js: String): String {
+        if (!js.contains("eval(function(p,a,c,k,e")) return ""
+        val out = StringBuilder()
+        for (m in packedRx.findAll(js)) {
+            val base = m.groupValues[2].toIntOrNull() ?: continue
+            val payload = m.groupValues[1].replace("\\'", "'").replace("\\\\", "\\")
+            val dict = m.groupValues[4].replace("\\'", "'").split("|")
+            out.append(Regex("\\b\\w+\\b").replace(payload) { w -> val i = radixVal(w.value, base); if (i in dict.indices && dict[i].isNotEmpty()) dict[i] else w.value }).append('\n')
+        }
+        return out.toString()
+    }
+    private val srcFileFirst = Regex("""\{[^{}]*?["']?(?:file|src)["']?\s*:\s*["']([^"']+)["'][^{}]*?["']?label["']?\s*:\s*["']([^"']*)["'][^{}]*\}""", RegexOption.IGNORE_CASE)
+    private val srcLabelFirst = Regex("""\{[^{}]*?["']?label["']?\s*:\s*["']([^"']*)["'][^{}]*?["']?(?:file|src)["']?\s*:\s*["']([^"']+)["'][^{}]*\}""", RegexOption.IGNORE_CASE)
+    private val srcOnly = Regex("""["']?(?:file|src)["']?\s*:\s*["'](https?:[^"']+|//[^"']+)["']""", RegexOption.IGNORE_CASE)
+    /** Lista "sources: [{file:..., label:'720p'}]" / "player.src([...])" dos players de JavaScript: endereço + qualidade do rótulo (null se não diz). */
+    private fun scriptSources(js: String, base: String): List<Pair<String, Int?>> {
+        if (!Regex("""sources\s*:|\.src\s*\(|jwplayer|\.setup\s*\(""", RegexOption.IGNORE_CASE).containsMatchIn(js)) return emptyList()
+        fun abs(u: String) = try { java.net.URL(java.net.URL(base), u).toString() } catch (e: Exception) { u }
+        fun hOf(label: String) = Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(label)?.groupValues?.get(1)?.toIntOrNull()
+        val out = LinkedHashMap<String, Int?>()
+        srcFileFirst.findAll(js).forEach { m -> out.putIfAbsent(abs(m.groupValues[1]), hOf(m.groupValues[2])) }
+        srcLabelFirst.findAll(js).forEach { m -> out.putIfAbsent(abs(m.groupValues[2]), hOf(m.groupValues[1])) }
+        if (out.isEmpty()) srcOnly.findAll(js).forEach { m -> out.putIfAbsent(abs(m.groupValues[1]), null) }
+        return out.entries.map { it.key to it.value }.filter { it.first.startsWith("http") }
+    }
+    private fun jsDecode(s: String): String =
+        Regex("\\\\u([0-9a-fA-F]{4})").replace(s) { it.groupValues[1].toInt(16).toChar().toString() }.replace("\\/", "/")
+    private fun bloggerQuality(f: String): Int? = when (f.trim()) { "7" -> 240; "18" -> 360; "22" -> 720; "37" -> 1080; else -> null }
+
+    /** Vídeo do Blogger (iframe blogger.com/video.g?token=...): lê a lista de streams da página e, se vier vazia, usa a chamada interna do player. */
+    fun bloggerVideos(url: String, referer: String): List<String> {
+        val body = try { http.newCall(Request.Builder().url(url).header("User-Agent", UA).header("Referer", referer).build()).execute().use { it.body?.string() ?: "" } } catch (e: Exception) { return emptyList() }
+        val found = ArrayList<Pair<String, Int?>>()
+        if (!body.contains("errorContainer")) {
+            body.substringAfter("\"streams\":[", "").substringBefore("]").split("},").forEach { part ->
+                val u = part.substringAfter("\"play_url\":\"", "").substringBefore('"')
+                if (u.isNotBlank()) found += jsDecode(u) to bloggerQuality(part.substringAfter("\"format_id\":", "").substringBefore('}'))
+            }
+        }
+        if (found.isEmpty()) found += try { bloggerRpc(url, body) } catch (e: Exception) { emptyList() }
+        return found.filter { it.first.startsWith("http") }.sortedByDescending { it.second ?: 0 }.map { (u, h) ->
+            streamRef[u] = url; if (h != null) heightHint[u] = h; u }
+    }
+    private fun jsonUnquote(s: String): String = try { org.json.JSONObject("{\"a\":\"" + s + "\"}").getString("a") } catch (e: Exception) { s }
+    private fun bloggerRpc(url: String, body: String): List<Pair<String, Int?>> {
+        val token = url.toHttpUrl().queryParameter("token") ?: return emptyList()
+        val fsid = body.substringAfter("FdrFJe\":\"", "").substringBefore("\"")
+        val bl = body.substringAfter("cfb2h\":\"", "").substringBefore("\"")
+        val reqid = ((System.currentTimeMillis() / 1000L) % 86400L).toString()
+        val rpcUrl = "https://www.blogger.com/_/BloggerVideoPlayerUi/data/batchexecute?rpcids=WcwnYd&source-path=%2Fvideo.g&f.sid=$fsid&bl=$bl&hl=en-US&_reqid=$reqid&rt=c"
+        val rb = "f.req=%5B%5B%5B%22WcwnYd%22%2C%22%5B%5C%22$token%5C%22%2C%5C%22%5C%22%2C0%5D%22%2Cnull%2C%22generic%22%5D%5D%5D&".toRequestBody()
+        val rpc = http.newCall(Request.Builder().url(rpcUrl).post(rb).header("User-Agent", UA).header("accept", "*/*")
+            .header("content-type", "application/x-www-form-urlencoded;charset=UTF-8").header("x-same-domain", "1").header("Referer", "https://www.blogger.com/").build())
+            .execute().use { it.body?.string() ?: "" }
+        val chunk = rpc.substringAfter("[[\\\"", "").substringBefore("]]]")
+        if (!chunk.contains("https://")) return emptyList()
+        return ("\\\"" + chunk + "]").split("],[").mapNotNull { part ->
+            val raw = part.substringAfter("\\\"", "").substringBefore("\\\"")
+            if (raw.isBlank()) null else {
+                val u = jsonUnquote(jsonUnquote(raw))
+                val fmt = Regex("\\b(7|18|22|37)\\b").find(part.substringAfter(raw))?.value
+                u to (fmt?.let { bloggerQuality(it) })
+            }
+        }
+    }
+
+    /** Endereços de vídeo achados na página: <video>, <a> de download, meta og:video (só se for vídeo), "sources" de players em JavaScript e links .mp4/.m3u8 no HTML e nos scripts. */
     private fun streamsIn(d: Document): List<String> {
         val out = LinkedHashSet<String>()
         d.select("video[src], video source[src], source[src][type*=video], source[src][type*=mpegURL]").filter { !inAd(it) }.forEach { out += it.absUrl("src") }
@@ -498,7 +578,11 @@ object Net {
             val c = it.attr("content")
             if (looksVideo(c) || ogType.startsWith("video/", true)) out += c
         }
-        val h = unesc(d.outerHtml())
+        // players em JavaScript: abre o código empacotado (eval(function(p,a,c,k,e,d)...)) e lê "sources: [{file, label}]"
+        val js = d.select("script").joinToString("\n") { it.data() }
+        val unpacked = unesc(unpackScript(js))
+        scriptSources(unesc(js) + "\n" + unpacked, d.location()).forEach { (u, hh) -> out += u; if (hh != null) heightHint[u] = hh }
+        val h = unesc(d.outerHtml()) + "\n" + unpacked
         Regex("""https?://[^"'\s<>\\)]+?\.(?:m3u8|mp4|webm)(?:/?\?[^"'\s<>\\)]*)?""", RegexOption.IGNORE_CASE).findAll(h).forEach { out += it.value }
         Regex("""(?:file|src|source|url|video_url|contentUrl|hls|stream)["']?\s*[:=]\s*["']([^"']+?\.(?:m3u8|mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE)
             .findAll(h).forEach { m ->
@@ -531,15 +615,20 @@ object Net {
             val d = pre ?: fetchDoc(url, ck, ref) ?: return emptyList()
             val direct = streamsIn(d)
             if (direct.isNotEmpty()) return rank(direct, url, ck).also { l -> l.forEach { streamRef[it] = url } }   // o Referer certo é a página/player onde o vídeo apareceu
-            val frames = d.select("iframe[src], iframe[data-src]").filter { !inAd(it) }.map { it.absUrl("src").ifBlank { it.absUrl("data-src") } }
+            val frames = d.select("iframe[src], iframe[data-src], iframe[data-lazy-src]").filter { !inAd(it) }.map { it.absUrl("data-lazy-src").ifBlank { it.absUrl("src").ifBlank { it.absUrl("data-src") } } }
                 .filter { it.startsWith("http") && !adHost.containsMatchIn(it) && !AdBlock.isAdUrl(it) }
                 .sortedByDescending { Regex("embed|player|video|stream|watch|play", RegexOption.IGNORE_CASE).containsMatchIn(it) }
-            for (f in frames.take(4)) { val r = scan(f, url, depth + 1); if (r.isNotEmpty()) return r }
+            for (f in frames.take(4)) { val r = if (f.contains("blogger.com/video.g", true)) bloggerVideos(f, url) else scan(f, url, depth + 1); if (r.isNotEmpty()) return r }
             return emptyList()
         }
         return scan(pageUrl, pageUrl, 0, first)
     }
     fun resolveVideo(pageUrl: String, cookie: String): String? = resolveVideos(pageUrl, cookie).firstOrNull()
+    /** Qualidades (p) que a página oferece, da maior para a menor; vazio se ela só tem uma ou nenhuma (aí o botão de baixar não pergunta nada). */
+    fun qualities(pageUrl: String, cookie: String): List<Int> = try {
+        val urls = resolveVideos(pageUrl, cookie).filter { !it.contains(".mpd", true) }
+        if (urls.isEmpty()) emptyList() else variants(urls, pageUrl, cookie).mapNotNull { it.height }.distinct().sortedDescending()
+    } catch (e: Exception) { emptyList() }
 
     // ---------- qualidade e download ----------
     /** Uma versão do vídeo: endereço, altura (p) se o app souber, e se é lista HLS. */
