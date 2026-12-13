@@ -36,24 +36,45 @@ object Net {
     /** Endereço do vídeo -> página (ou player embutido) onde ele foi achado: é o Referer que o servidor do vídeo espera. */
     val streamRef = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val hostStrat = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    private const val STRATS = 4
+    private const val STRATS = 5
     /** Disfarce que está valendo para o servidor desse endereço (0 = o padrão). */
     fun dlStrategy(url: String): Int = hostStrat[hostOf(url) ?: ""] ?: 0
+    /** Cabeçalhos que o navegador interno mandou de verdade para o vídeo (por servidor): é o que o servidor do vídeo espera ver no download. */
+    private val captured = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+    fun captureHeaders(url: String, headers: Map<String, String>, cookie: String) {
+        val h = hostOf(url) ?: return
+        val keep = HashMap<String, String>()
+        for ((k, v) in headers) if (k.lowercase() in setOf("referer", "origin", "accept", "accept-language")) keep[k] = v
+        if (cookie.isNotBlank()) keep["Cookie"] = cookie
+        if (keep.isNotEmpty()) { captured[h] = keep; hostStrat.remove(h) }   // começa de novo pelo jeito igual ao do navegador
+    }
+    private fun baseDomain(h: String) = h.removePrefix("www.").split('.').takeLast(2).joinToString(".")
+    /** Mesmo site (ou subdomínio dele)? O cookie de login só vai para servidores do próprio site, nunca para CDN de terceiros. */
+    private fun sameSite(a: String, b: String): Boolean {
+        val ha = hostOf(a)?.removePrefix("www.") ?: return false; val hb = hostOf(b)?.removePrefix("www.") ?: return false
+        return ha == hb || ha.endsWith(".$hb") || hb.endsWith(".$ha") || baseDomain(ha) == baseDomain(hb)
+    }
     /**
-     * Disfarces: 0 = Referer da página onde o vídeo/imagem apareceu (+ Range para retomar); 1 = Referer + Origin, sem Range;
-     * 2 = Referer do próprio servidor do arquivo; 3 = sem Referer nenhum.
+     * Disfarces (o app troca de um para o próximo quando o servidor responde 403):
+     * 0 = os cabeçalhos que o navegador interno mandou (se o vídeo foi achado por ele) ou Referer da página/player onde apareceu (+ Range para retomar);
+     * 1 = Referer + Origin, sem Range; 2 = Referer do próprio servidor do arquivo, sem cookie, com "Range: bytes=0-" (alguns só liberam assim);
+     * 3 = sem Referer e sem cookie; 4 = Referer sem cookie nenhum (igual ao leitor de imagens do app).
      */
     fun dlReq(url: String, cookie: String, referer: String, strat: Int, range: Long = 0L): Request {
+        val s = strat % STRATS
         val b = Request.Builder().url(url).header("User-Agent", UA).header("Accept", "*/*").header("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
-        if (cookie.isNotBlank()) b.header("Cookie", cookie)
+        val cap = if (s == 0) captured[hostOf(url) ?: ""] else null
+        val ck = when { cap != null -> cap["Cookie"] ?: ""; s >= 2 -> ""; sameSite(url, referer) -> cookie; else -> "" }
+        if (ck.isNotBlank()) b.header("Cookie", ck)
         fun origin(u: String): String? = try { val h = u.toHttpUrl(); h.scheme + "://" + h.host + (if (h.port != 80 && h.port != 443) ":${h.port}" else "") } catch (e: Exception) { null }
-        when (strat % STRATS) {
-            0 -> b.header("Referer", referer)
+        when (s) {
+            0 -> if (cap != null) cap.forEach { (k, v) -> if (!k.equals("Cookie", true)) b.header(k, v) } else b.header("Referer", referer)
             1 -> { b.header("Referer", referer); origin(referer)?.let { b.header("Origin", it) } }
-            2 -> origin(url)?.let { b.header("Referer", "$it/") }
-            else -> { }
+            2 -> { origin(url)?.let { b.header("Referer", "$it/") }; b.header("Range", "bytes=$range-") }
+            3 -> { }
+            else -> b.header("Referer", referer)
         }
-        if (range > 0 && strat % STRATS == 0) b.header("Range", "bytes=$range-")
+        if (range > 0 && s == 0) b.header("Range", "bytes=$range-")
         return b.build()
     }
     /** O servidor recusou (401/403/429) com o disfarce [used]: o próximo pedido para esse servidor usa o seguinte. */

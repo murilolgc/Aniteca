@@ -196,13 +196,14 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
             // 3) se for uma série, baixa os episódios; 4) por último faz o que o player faz: navegador invisível, fecha pop-up, clica no player e espera o vídeo aparecer
             var all = io { Net.resolveVideos(item.pageUrl, ck) }
             if (all.isEmpty()) { kotlinx.coroutines.delay(1200); all = io { Net.resolveVideos(item.pageUrl, ck) } }
-            if (all.isEmpty()) all = WebSearch.render(item.pageUrl, ck)?.let { w -> io { Net.resolveVideosFromHtml(w.html, w.url.ifBlank { item.pageUrl }, ck) } } ?: emptyList()
             if (all.isEmpty()) {
                 val eps = io { runCatching { Net.episodes(item.pageUrl, ck) }.getOrDefault(emptyList()) }
                 if (eps.size >= 2) throw NeedsExpand(eps)
+                // anúncio por cima do vídeo (o vídeo só aparece depois de fechar o anúncio / esperar): faz o que o player faz, com paciência
                 val sn = WebSearch.sniff(item.pageUrl, ck)
                 if (sn.isNotEmpty()) { sn.forEach { Net.streamRef[it.url] = it.referer }; all = sn.map { it.url }; sn.firstOrNull { it.cookie.isNotBlank() }?.let { ck = it.cookie } }
             }
+            if (all.isEmpty()) all = WebSearch.render(item.pageUrl, ck)?.let { w -> io { Net.resolveVideosFromHtml(w.html, w.url.ifBlank { item.pageUrl }, ck) } } ?: emptyList()
             if (all.isEmpty()) error("Não achei o vídeo nessa página (nem abrindo como o player). Abra o episódio no app e toque em ▶ uma vez; se ele tocar, o download volta a funcionar")
             return io {
                 val v = Net.pickVariant(Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck), maxHeight)

@@ -4,6 +4,11 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.5",
+        added = emptyList(),
+        changed = listOf("Download de vídeo em site com anúncio na frente do player: o navegador que procura o vídeo agora fica preso à janela (a página roda o player de verdade), espera até 55 s, fecha o anúncio, tira o que cobre a tela e clica no player várias vezes",
+            "Erro 403: o download repete exatamente os cabeçalhos que o navegador mandou para o vídeo, e só manda o cookie de login para o próprio site (nunca para CDN de terceiros); se mesmo assim recusar, tenta mais 4 jeitos"),
+        removed = emptyList()),
     Version("0.16.4",
         added = listOf("Fila de downloads: 1 por vez, sempre do mais leve para o mais pesado; Ajustes → Downloads mostra a fila com pausar/retomar (um ou todos), subir/descer na fila e cancelar",
             "Categorias: arraste pela alça ☰ para mudar a ordem (é a mesma ordem das abas da biblioteca)"),

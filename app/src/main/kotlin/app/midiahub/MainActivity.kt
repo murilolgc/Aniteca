@@ -98,6 +98,7 @@ class MainActivity : FragmentActivity() {
     private var started = false      // false = está mostrando a tela do erro (não mexe no app por trás)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WebSearch.activityRef = java.lang.ref.WeakReference(this)   // o navegador invisível dos downloads é preso à janela (página "escondida" não roda o player)
         val crashFile = File(filesDir, "crash.txt")
         val crash = try { if (crashFile.exists()) crashFile.readText() else null } catch (e: Throwable) { null }
         if (crash != null) { setContent { CrashScreen(crash) { crashFile.delete(); recreate() } }; return }

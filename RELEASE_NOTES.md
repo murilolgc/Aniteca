@@ -1,5 +1,9 @@
-Aniteca 0.16.4
+Aniteca 0.16.5
 
+- Download de vídeo com anúncio na frente do player: o app abre a página como o player (espera, fecha o anúncio, clica no player) e só então baixa.
+- Erro 403: o download repete os cabeçalhos do navegador, não manda cookie de login para CDN de terceiros e tenta mais jeitos antes de desistir.
+
+Da 0.16.4:
 - Fila de downloads (1 por vez, do mais leve ao mais pesado) com tela em Ajustes → Downloads: pausar/retomar, trocar a ordem e cancelar.
 - Download de vídeo acha o vídeo como o player faz (inclusive abrindo um navegador invisível e clicando no player); séries viram um download por episódio/capítulo.
 - Categorias: arraste pela alça ☰ para mudar a ordem.

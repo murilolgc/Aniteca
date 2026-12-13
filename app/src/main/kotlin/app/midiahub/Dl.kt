@@ -219,7 +219,7 @@ object DownloadCenter {
                         val code = (x as? Net.HttpFail)?.code
                         val p = progress[url] ?: 0f
                         if (p > bestPct + 0.02f) { bestPct = p; attempt = 0 }      // andou: zera a contagem de falhas
-                        val max = when { code == 401 || code == 403 -> 5; code == 404 || code == 410 -> 2; code == 429 || (code ?: 0) >= 500 -> 8; else -> 12 }
+                        val max = when { code == 401 || code == 403 -> 6; code == 404 || code == 410 -> 2; code == 429 || (code ?: 0) >= 500 -> 8; else -> 12 }
                         if (run.cancelled || ++attempt > max) throw x
                         e.plan = null   // links de vídeo costumam expirar: na próxima tentativa o app procura o vídeo de novo
                         delay(when { code == 401 || code == 403 -> 2500L * attempt; code == 429 || (code ?: 0) >= 500 -> minOf(60_000L, 6000L * attempt); else -> minOf(30_000L, 2000L * attempt) })
