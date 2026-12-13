@@ -1,4 +1,11 @@
-Aniteca 0.16.5
+Aniteca 0.16.6
+
+- Download de vídeo: reconhece links de download com código de acesso no fim do endereço (arquivo.mp4/?token=...), que antes eram cortados e davam erro 403.
+- Download de vídeo: lê a qualidade dos botões de download da página (480p, 720p, 1080p...).
+- Se o servidor principal recusar (403/404), tenta o mesmo vídeo em outro player/servidor da página.
+- O aviso de erro de download diz de qual servidor veio a recusa.
+
+Da 0.16.5:
 
 - Download de vídeo com anúncio na frente do player: o app abre a página como o player (espera, fecha o anúncio, clica no player) e só então baixa.
 - Erro 403: o download repete os cabeçalhos do navegador, não manda cookie de login para CDN de terceiros e tenta mais jeitos antes de desistir.

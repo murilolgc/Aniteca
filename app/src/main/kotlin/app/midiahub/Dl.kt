@@ -253,9 +253,10 @@ object DownloadCenter {
     /** Texto claro para o aviso de "Download interrompido" (em vez de só "HTTP 403"). */
     private fun explain(e: Exception): String {
         val code = (e as? Net.HttpFail)?.code
+        val at = (e as? Net.HttpFail)?.host?.takeIf { it.isNotBlank() }?.let { " em $it" } ?: ""
         return when {
-            code == 401 || code == 403 -> "o site recusou o download (HTTP $code), mesmo depois de tentar de 4 jeitos diferentes. Abra o item no app uma vez (assim o app pega a sessão do site) e toque no botão azul"
-            code == 404 || code == 410 -> "o arquivo não existe mais nesse endereço (HTTP $code): o link mudou. Abra o item no app para ele achar o endereço novo e toque no botão azul"
+            code == 401 || code == 403 -> "o site recusou o download (HTTP $code$at), mesmo depois de tentar de 4 jeitos diferentes. Abra o item no app uma vez (assim o app pega a sessão do site) e toque no botão azul"
+            code == 404 || code == 410 -> "o arquivo não existe mais nesse endereço (HTTP $code$at): o link mudou. Abra o item no app para ele achar o endereço novo e toque no botão azul"
             code == 429 -> "o site pediu para ir mais devagar (HTTP 429). Espere um pouco e toque no botão azul"
             code != null && code >= 500 -> "o servidor do site está com problema (HTTP $code). Tente de novo mais tarde pelo botão azul"
             else -> e.message ?: e.javaClass.simpleName

@@ -169,7 +169,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
             if (r.code == 416) { part.renameTo(out); return }   // o pedaço já era o arquivo inteiro
             if (!r.isSuccessful) {
                 if (r.code == 401 || r.code == 403 || r.code == 429) Net.dlDenied(url, strat)   // a próxima tentativa já vai com outro disfarce
-                throw Net.HttpFail(r.code)
+                throw Net.HttpFail(r.code, r.request.url.host)   // host FINAL (depois dos redirecionamentos): mostra de qual servidor veio a recusa
             }
             Net.dlWorked(url, strat)
             val body = r.body!!
@@ -187,7 +187,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     }
     override suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String = runDownload(item, prepareDownload(item, maxHeight), onProgress)
 
-    private class VideoPlan(val v: Net.VVar, val ref: String, val ck: String)
+    /** [alts] = versões em OUTROS servidores (ex.: "Player 2"): se o principal recusar, o app tenta esses antes de desistir. */
+    private class VideoPlan(val v: Net.VVar, val ref: String, val ck: String, val alts: List<Net.VVar> = emptyList())
 
     override suspend fun prepareDownload(item: Item, maxHeight: Int): DlPlan {
         var ck = cookieFor(item.pageUrl)
@@ -206,10 +207,12 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
             if (all.isEmpty()) all = WebSearch.render(item.pageUrl, ck)?.let { w -> io { Net.resolveVideosFromHtml(w.html, w.url.ifBlank { item.pageUrl }, ck) } } ?: emptyList()
             if (all.isEmpty()) error("Não achei o vídeo nessa página (nem abrindo como o player). Abra o episódio no app e toque em ▶ uma vez; se ele tocar, o download volta a funcionar")
             return io {
-                val v = Net.pickVariant(Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck), maxHeight)
-                    ?: error("Não achei uma versão do vídeo que o app consiga baixar.")
+                val vs = Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck)
+                val v = Net.pickVariant(vs, maxHeight) ?: error("Não achei uma versão do vídeo que o app consiga baixar.")
                 val ref = Net.streamRef[v.url] ?: item.pageUrl      // Referer = a página/player onde o vídeo apareceu (não só a página do episódio)
-                DlPlan(Net.estimateBytes(v, ref, ck), VideoPlan(v, ref, ck))
+                fun hostOf(u: String) = try { java.net.URI(u).host?.removePrefix("www.") } catch (e: Exception) { null }
+                val alts = vs.filter { hostOf(it.url) != hostOf(v.url) }.distinctBy { hostOf(it.url) }.take(2)
+                DlPlan(Net.estimateBytes(v, ref, ck), VideoPlan(v, ref, ck, alts))
             }
         }
         val pages = io { if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else Net.resolvePages(item.pageUrl, ck) }
@@ -228,11 +231,22 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         val root = File(dir, "media").apply { mkdirs() }; val key = sha(item.pageUrl)
         val vp = plan.payload as? VideoPlan
         if (vp != null) return io {
-            if (vp.v.hls) {
-                val out = File(root, "$key.ts"); Net.downloadHls(vp.v.url, out, vp.ref, vp.ck) { report(it) }; out.absolutePath
-            } else {
-                val out = File(root, if (vp.v.url.substringBefore('?').endsWith(".webm", true)) "$key.webm" else "$key.mp4")
-                get(vp.v.url, out, vp.ref, vp.ck) { done, total -> if (total > 0) report(done.toFloat() / total) }; out.absolutePath
+            fun one(v: Net.VVar, ref: String): String =
+                if (v.hls) {
+                    val out = File(root, "$key.ts"); Net.downloadHls(v.url, out, ref, vp.ck) { report(it) }; out.absolutePath
+                } else {
+                    val out = File(root, if (v.url.substringBefore('?').trimEnd('/').endsWith(".webm", true)) "$key.webm" else "$key.mp4")
+                    get(v.url, out, ref, vp.ck) { done, total -> if (total > 0) report(done.toFloat() / total) }; out.absolutePath
+                }
+            try { one(vp.v, vp.ref) }
+            catch (x: Net.HttpFail) {
+                // o servidor principal recusou (403/404/410): tenta o mesmo vídeo em outro servidor/player da página, sempre do zero
+                if (x.code !in setOf(401, 403, 404, 410)) throw x
+                for (a in vp.alts) {
+                    root.listFiles { f -> f.name.startsWith(key) && (f.name.endsWith(".part") || f.name.endsWith(".n")) }?.forEach { it.delete() }
+                    try { return@io one(a, Net.streamRef[a.url] ?: vp.ref) } catch (y: java.io.IOException) { }
+                }
+                throw x
             }
         }
         val pages = plan.payload as List<String>

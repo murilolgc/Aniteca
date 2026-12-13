@@ -124,7 +124,7 @@ fun SetLandscape(enabled: Boolean) {
     }
 }
 
-private val streamRx = Regex("""\.(m3u8|mp4|webm|mpd)(\?|#|$)""", RegexOption.IGNORE_CASE)
+private val streamRx = Regex("""\.(m3u8|mp4|webm|mpd)(/?\?|#|/?$)""", RegexOption.IGNORE_CASE)
 private val notStreamRx = Regex("preview|trailer|thumb|sprite|teaser|/ads?/|[-_./]ads?[-_./]|adserver|adsystem|\\bvast\\b|vpaid|preroll|pre-roll|promo|tracking|pixel|imasdk|googleads|advert|sponsor|banner|sample", RegexOption.IGNORE_CASE)
 
 /** Procura pop-ups de tela cheia (e fecha), o player (para clicar) e o endereço do vídeo na própria página. */

@@ -4,6 +4,13 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.6",
+        added = emptyList(),
+        changed = listOf("Download de vídeo: o app agora reconhece links de download com código de acesso no fim do endereço (arquivo.mp4/?token=...), que antes eram cortados e davam erro 403",
+            "Download de vídeo: botões de download da página (480p, 720p, 1080p...) passam a ser lidos com a qualidade que o botão informa",
+            "Download de vídeo: se o servidor principal recusar (403/404), o app tenta o mesmo vídeo em outro player/servidor da página antes de desistir",
+            "Aviso de erro de download agora diz de qual servidor veio a recusa"),
+        removed = emptyList()),
     Version("0.16.5",
         added = emptyList(),
         changed = listOf("Download de vídeo em site com anúncio na frente do player: o navegador que procura o vídeo agora fica preso à janela (a página roda o player de verdade), espera até 55 s, fecha o anúncio, tira o que cobre a tela e clica no player várias vezes",

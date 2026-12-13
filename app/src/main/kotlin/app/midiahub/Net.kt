@@ -32,7 +32,7 @@ object Net {
 
     // ---------- pedidos de download: se o servidor responde 403, o app troca o "disfarce" do pedido e lembra o que funcionou ----------
     /** Erro de HTTP num download (a central de downloads decide quantas vezes vale tentar de novo, conforme o código). */
-    class HttpFail(val code: Int) : java.io.IOException("HTTP $code")
+    class HttpFail(val code: Int, val host: String = "") : java.io.IOException(if (host.isBlank()) "HTTP $code" else "HTTP $code ($host)")
     /** Endereço do vídeo -> página (ou player embutido) onde ele foi achado: é o Referer que o servidor do vídeo espera. */
     val streamRef = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val hostStrat = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -474,19 +474,39 @@ object Net {
     private fun htmlRef(url: String, cookie: String, referer: String): Document =
         http.newCall(req(url, cookie, referer)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
 
-    /** Endereços de vídeo achados na página: <video>, meta og:video, e links .mp4/.m3u8 no HTML e nos scripts. */
+    /** O endereço termina em arquivo de vídeo? Aceita a barra antes da "?" (ex.: ..._1080p.mp4/?v-acctoken=...), que sites com link assinado usam. */
+    private val videoPathRx = Regex("""\.(?:m3u8|mp4|webm)(?=/?(?:[?#]|$))""", RegexOption.IGNORE_CASE)
+    private fun looksVideo(u: String) = videoPathRx.containsMatchIn(u.substringBefore('#').let { x -> if ('?' in x) x.substringBefore('?') + "?" else x })
+    /** Altura (p) lida do texto do botão de download ("MP4 720p"): o nome do arquivo nem sempre diz (ex.: ..._360.mp4). */
+    val heightHint = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** Endereços de vídeo achados na página: <video>, <a> de download, meta og:video (só se for vídeo) e links .mp4/.m3u8 no HTML e nos scripts. */
     private fun streamsIn(d: Document): List<String> {
         val out = LinkedHashSet<String>()
         d.select("video[src], video source[src], source[src][type*=video], source[src][type*=mpegURL]").filter { !inAd(it) }.forEach { out += it.absUrl("src") }
-        d.select("meta[property=og:video], meta[property=og:video:url], meta[property=og:video:secure_url], meta[name=twitter:player:stream]").forEach { out += it.attr("content") }
+        // botões/links de download (<a href="...mp4/?token...">): é onde sites com link assinado colocam o arquivo
+        d.select("a[href]").filter { !inAd(it) }.forEach { a ->
+            val u = a.absUrl("href")
+            if (u.startsWith("http") && looksVideo(u)) {
+                out += u
+                Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(a.text())?.groupValues?.get(1)?.toIntOrNull()?.let { heightHint[u] = it }
+            }
+        }
+        // og:video costuma apontar para a página do player (text/html), não para um arquivo: só entra se for arquivo de vídeo
+        val ogType = d.selectFirst("meta[property=og:video:type]")?.attr("content").orEmpty()
+        d.select("meta[property=og:video], meta[property=og:video:url], meta[property=og:video:secure_url], meta[name=twitter:player:stream]").forEach {
+            val c = it.attr("content")
+            if (looksVideo(c) || ogType.startsWith("video/", true)) out += c
+        }
         val h = unesc(d.outerHtml())
-        Regex("""https?://[^"'\s<>\\)]+?\.(?:m3u8|mp4|webm)(?:\?[^"'\s<>\\)]*)?""", RegexOption.IGNORE_CASE).findAll(h).forEach { out += it.value }
+        Regex("""https?://[^"'\s<>\\)]+?\.(?:m3u8|mp4|webm)(?:/?\?[^"'\s<>\\)]*)?""", RegexOption.IGNORE_CASE).findAll(h).forEach { out += it.value }
         Regex("""(?:file|src|source|url|video_url|contentUrl|hls|stream)["']?\s*[:=]\s*["']([^"']+?\.(?:m3u8|mp4|webm)[^"']*)["']""", RegexOption.IGNORE_CASE)
             .findAll(h).forEach { m ->
                 val u = m.groupValues[1]
                 out += try { java.net.URL(java.net.URL(d.location()), u).toString() } catch (e: Exception) { u }
             }
-        return out.filter { it.startsWith("http") && !notVideo.containsMatchIn(it) && !adHost.containsMatchIn(it) && !AdBlock.isAdUrl(it) }
+        // as palavras de anúncio/prévia valem só para o caminho: o "download_filename=..." do link não pode descartar o vídeo
+        return out.filter { it.startsWith("http") && !notVideo.containsMatchIn(it.substringBefore('?')) && !adHost.containsMatchIn(it.substringBefore('?')) && !AdBlock.isAdUrl(it) }
             .sortedBy { if (it.contains(".m3u8", true)) 1 else 0 }
     }
 
@@ -571,7 +591,7 @@ object Net {
                         if (uri != null) out += VVar(resolveUrl(u, uri), h, true)
                     }
                 } else if (txt.contains("#EXTINF")) out += VVar(u, null, true)
-            } else out += VVar(u, Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(u)?.groupValues?.get(1)?.toIntOrNull(), false)
+            } else out += VVar(u, heightHint[u] ?: Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE).find(u.substringBefore('?'))?.groupValues?.get(1)?.toIntOrNull(), false)
             val from = streamRef[u] ?: referer
             out.forEach { v -> if (streamRef[v.url] == null) streamRef[v.url] = from }   // cada versão pede o mesmo Referer do vídeo de onde saiu
         }
@@ -613,7 +633,7 @@ object Net {
                         val ku = Regex("URI=\"([^\"]+)\"").find(l)?.groupValues?.get(1) ?: error("Chave do vídeo sem endereço.")
                         val full = resolveUrl(url, ku)
                         key = keys.getOrPut(full) { val st = dlStrategy(full); http.newCall(dlReq(full, cookie, referer, st)).execute().use { r ->
-                            if (!r.isSuccessful) { if (r.code == 401 || r.code == 403 || r.code == 429) dlDenied(full, st); throw HttpFail(r.code) }
+                            if (!r.isSuccessful) { if (r.code == 401 || r.code == 403 || r.code == 429) dlDenied(full, st); throw HttpFail(r.code, r.request.url.host) }
                             dlWorked(full, st); r.body!!.bytes() } }
                         iv = Regex("IV=0[xX]([0-9a-fA-F]+)").find(l)?.groupValues?.get(1)?.padStart(32, '0')?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
                     }
@@ -639,7 +659,7 @@ object Net {
                 try {
                     val st = dlStrategy(sg.url)
                     var data = dlHttp.newCall(dlReq(sg.url, cookie, referer, st)).execute().use { r ->
-                        if (!r.isSuccessful) { if (r.code == 401 || r.code == 403 || r.code == 429) dlDenied(sg.url, st); throw HttpFail(r.code) }
+                        if (!r.isSuccessful) { if (r.code == 401 || r.code == 403 || r.code == 429) dlDenied(sg.url, st); throw HttpFail(r.code, r.request.url.host) }
                         dlWorked(sg.url, st); r.body!!.bytes() }
                     if (sg.key != null) {
                         val c = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding")
