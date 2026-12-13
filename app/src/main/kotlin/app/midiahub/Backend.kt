@@ -55,6 +55,13 @@ interface Backend {
     suspend fun resolvePages(pageUrl: String): List<String>
     /** [maxHeight]: 0 = qualidade original; senão a maior versão que não passe dessa altura (p). */
     suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String
+    /**
+     * Primeira etapa do download, igual ao que o player faz para assistir: abre a página, acha o vídeo (iframes, navegador invisível clicando no player)
+     * ou as páginas do capítulo, e estima o tamanho. Se a página for uma série (lista de episódios/capítulos), lança [NeedsExpand].
+     */
+    suspend fun prepareDownload(item: Item, maxHeight: Int): DlPlan
+    /** Segunda etapa: baixa de fato o que a primeira etapa achou. */
+    suspend fun runDownload(item: Item, plan: DlPlan, onProgress: (Float) -> Unit): String
     /** Mini IA de capa: impressão digital da imagem (null se não abrir). */
     suspend fun thumbHash(url: String, referer: String): Long?
     /** Só deixa passar resultados cuja miniatura realmente abre (tenta as alternativas). */
@@ -109,3 +116,8 @@ interface Backend {
     suspend fun onLeave()
 }
 
+
+/** O que a preparação de um download achou: tamanho estimado em bytes (0 = desconhecido) e os dados internos para baixar. */
+class DlPlan(val weight: Long, val payload: Any?)
+/** A página é uma série (lista de episódios/capítulos): o download vira um download de cada um. */
+class NeedsExpand(val episodes: List<Episode>) : RuntimeException("série com ${episodes.size} itens")

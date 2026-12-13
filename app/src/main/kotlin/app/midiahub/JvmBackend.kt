@@ -185,33 +185,59 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         if (out.exists()) out.delete()
         if (!part.renameTo(out)) error("Não consegui gravar o arquivo baixado.")
     }
-    override suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String {
-        var last = -1f
-        fun report(f: Float) { val v = f.coerceIn(0f, 1f); if (v - last >= 0.01f || v >= 1f) { last = v; onProgress(v) } }
-        val root = File(dir, "media").apply { mkdirs() }; val key = sha(item.pageUrl)
-        val ck = cookieFor(item.pageUrl)
+    override suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String = runDownload(item, prepareDownload(item, maxHeight), onProgress)
+
+    private class VideoPlan(val v: Net.VVar, val ref: String, val ck: String)
+
+    override suspend fun prepareDownload(item: Item, maxHeight: Int): DlPlan {
+        var ck = cookieFor(item.pageUrl)
         if (item.kind == Kind.VIDEO) {
-            // 1) acha o vídeo na página (2 tentativas); 2) se o site só monta o player com JavaScript, abre no navegador interno e procura lá
+            // 1) acha o vídeo na página (2 tentativas, entrando nos players embutidos); 2) HTML já montado pelo navegador interno;
+            // 3) se for uma série, baixa os episódios; 4) por último faz o que o player faz: navegador invisível, fecha pop-up, clica no player e espera o vídeo aparecer
             var all = io { Net.resolveVideos(item.pageUrl, ck) }
-            if (all.isEmpty()) { kotlinx.coroutines.delay(1500); all = io { Net.resolveVideos(item.pageUrl, ck) } }
+            if (all.isEmpty()) { kotlinx.coroutines.delay(1200); all = io { Net.resolveVideos(item.pageUrl, ck) } }
             if (all.isEmpty()) all = WebSearch.render(item.pageUrl, ck)?.let { w -> io { Net.resolveVideosFromHtml(w.html, w.url.ifBlank { item.pageUrl }, ck) } } ?: emptyList()
-            if (all.isEmpty()) error("Não achei o vídeo nessa página. Abra o episódio no app e toque em ▶ uma vez; se ele tocar, o download volta a funcionar")
+            if (all.isEmpty()) {
+                val eps = io { runCatching { Net.episodes(item.pageUrl, ck) }.getOrDefault(emptyList()) }
+                if (eps.size >= 2) throw NeedsExpand(eps)
+                val sn = WebSearch.sniff(item.pageUrl, ck)
+                if (sn.isNotEmpty()) { sn.forEach { Net.streamRef[it.url] = it.referer }; all = sn.map { it.url }; sn.firstOrNull { it.cookie.isNotBlank() }?.let { ck = it.cookie } }
+            }
+            if (all.isEmpty()) error("Não achei o vídeo nessa página (nem abrindo como o player). Abra o episódio no app e toque em ▶ uma vez; se ele tocar, o download volta a funcionar")
             return io {
                 val v = Net.pickVariant(Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck), maxHeight)
                     ?: error("Não achei uma versão do vídeo que o app consiga baixar.")
                 val ref = Net.streamRef[v.url] ?: item.pageUrl      // Referer = a página/player onde o vídeo apareceu (não só a página do episódio)
-                if (v.hls) {
-                    val out = File(root, "$key.ts"); Net.downloadHls(v.url, out, ref, ck) { report(it) }; out.absolutePath
-                } else {
-                    val out = File(root, if (v.url.substringBefore('?').endsWith(".webm", true)) "$key.webm" else "$key.mp4")
-                    get(v.url, out, ref, ck) { done, total -> if (total > 0) report(done.toFloat() / total) }; out.absolutePath
-                }
+                DlPlan(Net.estimateBytes(v, ref, ck), VideoPlan(v, ref, ck))
             }
         }
+        val pages = io { if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else Net.resolvePages(item.pageUrl, ck) }
+        if (!isDirectImage(item.pageUrl) && pages.size < 6) {      // poucas páginas: pode ser uma obra com vários capítulos
+            val eps = io { runCatching { Net.episodes(item.pageUrl, ck, loose = true) }.getOrDefault(emptyList()) }
+            if (eps.size >= 3) throw NeedsExpand(eps)
+        }
+        if (pages.isEmpty()) error("Não achei imagens nessa página.")
+        return DlPlan(pages.size * 350_000L, pages)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override suspend fun runDownload(item: Item, plan: DlPlan, onProgress: (Float) -> Unit): String {
+        var last = -1f
+        fun report(f: Float) { val v = f.coerceIn(0f, 1f); if (v - last >= 0.01f || v >= 1f) { last = v; onProgress(v) } }
+        val root = File(dir, "media").apply { mkdirs() }; val key = sha(item.pageUrl)
+        val vp = plan.payload as? VideoPlan
+        if (vp != null) return io {
+            if (vp.v.hls) {
+                val out = File(root, "$key.ts"); Net.downloadHls(vp.v.url, out, vp.ref, vp.ck) { report(it) }; out.absolutePath
+            } else {
+                val out = File(root, if (vp.v.url.substringBefore('?').endsWith(".webm", true)) "$key.webm" else "$key.mp4")
+                get(vp.v.url, out, vp.ref, vp.ck) { done, total -> if (total > 0) report(done.toFloat() / total) }; out.absolutePath
+            }
+        }
+        val pages = plan.payload as List<String>
+        val ck = cookieFor(item.pageUrl)
         return io {
             val d = File(root, key).apply { mkdirs() }
-            val pages = if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else Net.resolvePages(item.pageUrl, ck)
-            if (pages.isEmpty()) error("Não achei imagens nessa página.")
             pages.forEachIndexed { i, u -> get(u, File(d, "p%04d.%s".format(i, ext(u))), item.pageUrl, ck) { done, total ->
                 report((i + (if (total > 0) done.toFloat() / total else 0f)) / pages.size) } }
             d.absolutePath

@@ -604,7 +604,12 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun download(item: Item, maxHeight: Int = 0) {
         if (item.pageUrl in downloading) return
         if (downloading.isEmpty()) dlFails = 0
-        DownloadCenter.startMany(backend, listOf(item), maxHeight) { i, m -> dlWarn(i, m) }
+        DownloadCenter.startMany(backend, listOf(item), maxHeight, { p, eps -> expandSeries(p, eps, maxHeight) }) { i, m -> dlWarn(i, m) }
+    }
+    /** O item baixado era uma série (anime/mangá com lista de episódios/capítulos): os episódios entram na fila de downloads. */
+    private fun expandSeries(parent: Item, eps: List<Episode>, maxHeight: Int) {
+        toast = "«${parent.title}»: ${eps.size} " + (if (parent.kind == Kind.VIDEO) "episódios" else "capítulos") + " entraram na fila de downloads"
+        downloadMany(eps.map { epItemOf(lib, parent, it) }, maxHeight)
     }
     /** Botão azul (interrompido): retoma do ponto onde parou, na mesma qualidade. */
     fun resumeDownload(item: Item) = download(item, item.dlHeight)
@@ -618,8 +623,15 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val todo = items.filter { it.localPath == null && it.pageUrl !in downloading }
         if (todo.isEmpty()) return
         if (downloading.isEmpty()) dlFails = 0
-        DownloadCenter.startMany(backend, todo, maxHeight) { i, m -> dlWarn(i, m) }
+        DownloadCenter.startMany(backend, todo, maxHeight, { p, eps -> expandSeries(p, eps, maxHeight) }) { i, m -> dlWarn(i, m) }
     }
+    /** Arrastou as categorias: [names] = a nova ordem das que aparecem na tela (as outras ficam onde estavam). */
+    fun reorderCategories(names: List<String>) = mutate { l ->
+        val set = names.toSet()
+        val slots = l.categories.indices.filter { l.categories[it].name in set }
+        val byName = l.categories.associateBy { it.name }
+        if (slots.size != names.size || names.any { it !in byName }) l
+        else { val out = l.categories.toMutableList(); names.forEachIndexed { i, n -> out[slots[i]] = byName.getValue(n) }; l.copy(categories = out) } }
     /** Apaga só a mídia baixada; o link continua na biblioteca. */
     fun deleteDownload(item: Item) {
         item.localPath?.let { backend.deleteLocal(it) }

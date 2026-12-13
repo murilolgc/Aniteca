@@ -334,6 +334,63 @@ object WebSearch {
     }
     internal fun dec(raw: String?): String = try { (JSONTokener(raw ?: "null").nextValue() as? String) ?: "" } catch (e: Exception) { raw?.trim('"') ?: "" }
 
+    /**
+     * Abre a página como o player faria para assistir: navegador invisível, fecha pop-up de tela cheia, clica no player e junta os endereços de vídeo
+     * que passarem pela rede. Devolve os vídeos achados, o mais provável (o mais longo, sem propaganda) primeiro, com o Referer e o cookie de cada um.
+     */
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun sniff(url: String, cookie: String, maxMs: Long = 40_000L): List<Sniffed> = withContext(Dispatchers.Main) {
+        val found = java.util.concurrent.CopyOnWriteArrayList<Sniffed>()
+        val siteHost = Uri.parse(url).host?.removePrefix("www.")
+        val wv = WebView(appCtx)
+        try {
+            wv.settings.javaScriptEnabled = true; wv.settings.domStorageEnabled = true
+            wv.settings.mediaPlaybackRequiresUserGesture = false
+            wv.settings.setSupportMultipleWindows(false); wv.settings.javaScriptCanOpenWindowsAutomatically = false
+            wv.settings.userAgentString = Net.UA
+            if (cookie.isNotBlank()) { val cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cookie.split(";").forEach { cm.setCookie(url, it.trim()) }; cm.flush() }
+            wv.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
+            wv.layout(0, 0, 1080, 1920)
+            wv.webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean = false
+            }
+            wv.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    request.isForMainFrame && request.url.host?.removePrefix("www.") != siteHost
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                    val u = request.url.toString()
+                    AdBlock.intercept(request, siteHost)?.let { return it }
+                    if (streamRx.containsMatchIn(u) && !notStreamRx.containsMatchIn(u)) {
+                        val ref = request.requestHeaders["Referer"] ?: url
+                        if (found.none { it.url == u }) found.add(Sniffed(u, ref, CookieManager.getInstance().getCookie(u) ?: ""))
+                    }
+                    return null
+                }
+            }
+            wv.loadUrl(url)
+            delay(1500)
+            var overlayTaps = 0; var playerTaps = 0
+            val t0 = SystemClock.uptimeMillis()
+            while (SystemClock.uptimeMillis() - t0 < maxMs) {
+                if (found.isNotEmpty()) { delay(3000); break }   // junta as opções (propagandas costumam vir primeiro) e escolhe o vídeo mais longo
+                val o = try { JSONObject(dec(eval(wv, DETECT_JS))) } catch (e: Exception) { null }
+                if (o != null) {
+                    val k = wv.width / o.optDouble("W", wv.width.toDouble()).coerceAtLeast(1.0)
+                    val vsrc = o.optString("video")
+                    if (vsrc.startsWith("http")) { found.add(Sniffed(vsrc, url, CookieManager.getInstance().getCookie(vsrc) ?: "")); break }
+                    if (o.optBoolean("overlay")) { if (overlayTaps < 2) { tap(wv, wv.width / 2f, wv.height / 2f); overlayTaps++ } }
+                    else { val p = o.optJSONObject("player"); if (p != null && playerTaps < 3) { tap(wv, (p.getDouble("x") * k).toFloat(), (p.getDouble("y") * k).toFloat()); playerTaps++ } }
+                }
+                delay(900)
+            }
+        } finally { try { wv.stopLoading(); wv.destroy() } catch (e: Exception) { } }
+        val snap = found.toList()
+        if (snap.isEmpty()) emptyList() else {
+            val order = withContext(Dispatchers.IO) { Net.rank(snap.map { it.url }, url, cookie) }
+            order.mapNotNull { u -> snap.firstOrNull { it.url == u } }.ifEmpty { snap }
+        }
+    }
+
     /** Abre a página num navegador invisível, rola até o fim (para carregar o que é preguiçoso) e devolve o HTML já montado pelo JavaScript. */
     /** Clica em "Ver mais", "Ver tudo", "Carregar mais"... (botões de JavaScript); links de verdade o app segue sozinho, então esses não são clicados. */
     private val CLICK_MORE = """

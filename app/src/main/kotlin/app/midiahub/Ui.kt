@@ -41,6 +41,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -395,6 +396,7 @@ private fun DrawScope.drawPhoneIcon() {
             item { SettingRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
             item { HorizontalDivider() }
             item { SettingRow("🏷", "Categorias", "organizar por anime e mangá") { sec = "categories" } }
+            item { SettingRow("⬇", "Downloads", DownloadCenter.queueView.let { q -> if (q.isEmpty()) "nenhum na fila" else "${q.size} na fila · ${q.count { it.state == DlState.DOWNLOADING }} baixando" }) { sec = "downloads" } }
             item { SettingRow("🔗", "Fontes", "${lib.sources.count { lib.settings.showAdult || !it.adult }} cadastrada(s)") { sec = "sources" } }
             item { SettingRow("📥", "Importar do Aniyomi", "backup .tachibk: animes e mangás") { sec = "aniyomi" } }
             item { HorizontalDivider() }
@@ -407,6 +409,7 @@ private fun DrawScope.drawPhoneIcon() {
             item { SettingRow("🕘", "Versões", "Versão ${Config.APP_VERSION}" + (st.update?.let { " · ⬆ ${it.version} disponível" } ?: "")) { sec = "versions" } }
         }
         "categories" -> Column(Modifier.fillMaxSize()) { BackRow { sec = null }; Box(Modifier.weight(1f)) { CategoryOrganizer(st, lib) } }
+        "downloads" -> Column(Modifier.fillMaxSize()) { BackRow { sec = null }; Box(Modifier.weight(1f)) { DownloadsSection(st) } }
         "theme" -> Column { BackRow { sec = null }; AppearanceSection(st, lib) }
         "aniyomi" -> Column(Modifier.fillMaxSize()) { BackRow { sec = null }; Box(Modifier.weight(1f)) { AniyomiSection(st, lib) } }
         "sources" -> Column { BackRow { sec = null }; SourcesTab(st, lib) }
@@ -929,3 +932,54 @@ private fun DrawScope.drawPhoneIcon() {
         }
         Switch(lib.settings.adBlock, { st.setAdBlock(it) })
     }
+
+private fun fmtSize(b: Long): String = when {
+    b >= 1_073_741_824L -> "%.1f GB".format(b / 1_073_741_824.0)
+    b >= 1_048_576L -> "%.0f MB".format(b / 1_048_576.0)
+    else -> "%.0f KB".format(b / 1024.0)
+}
+
+/** Ajustes → Downloads: a fila (1 por vez, do mais leve ao mais pesado), com pausar/retomar, trocar a ordem e cancelar. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable fun DownloadsSection(st: AppState) {
+    val q = DownloadCenter.queueView
+    val manual = DownloadCenter.manualOrder
+    val anyRunning = q.any { it.state != DlState.PAUSED }
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
+        Text("Downloads", style = MaterialTheme.typography.titleLarge)
+        if (q.isEmpty()) { Text("Nenhum download na fila.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium); return@Column }
+        Text(if (manual) "Ordem escolhida por você." else "Ordem automática: baixa 1 por vez, do mais leve para o mais pesado.",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton({ if (anyRunning) DownloadCenter.pauseAll() else DownloadCenter.resumeAll() }) { Text(if (anyRunning) "⏸ Pausar tudo" else "▶ Retomar tudo") }
+            if (manual) TextButton({ DownloadCenter.lightFirst() }) { Text("↕ Mais leve primeiro") }
+            TextButton({ DownloadCenter.cancelAll(); st.toast = "Fila de downloads cancelada" }) { Text("✕ Cancelar tudo") }
+        }
+        HorizontalDivider()
+        LazyColumn(Modifier.weight(1f)) {
+            itemsIndexed(q, key = { _, d -> d.url }) { idx, d ->
+                val pct = st.dlProgress[d.url] ?: 0f
+                val paused = d.state == DlState.PAUSED
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(d.title, maxLines = 2, style = MaterialTheme.typography.bodyMedium)
+                        val size = if (d.bytes > 0) " · ~" + fmtSize(d.bytes) else ""
+                        Text(when (d.state) {
+                            DlState.WAITING -> "Na fila"
+                            DlState.PREPARING -> "Procurando o vídeo…"
+                            DlState.READY -> "Pronto$size"
+                            DlState.DOWNLOADING -> "Baixando ${(pct * 100).toInt()}%$size"
+                            DlState.PAUSED -> "Pausado" + (if (pct > 0f) " em ${(pct * 100).toInt()}%" else "")
+                        }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (d.state == DlState.DOWNLOADING || (paused && pct > 0f)) LinearProgressIndicator({ pct }, Modifier.fillMaxWidth().padding(top = 3.dp))
+                    }
+                    TextButton({ if (paused) DownloadCenter.resume(d.url) else DownloadCenter.pause(d.url) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(if (paused) "▶" else "⏸") }
+                    TextButton({ DownloadCenter.move(d.url, -1) }, enabled = idx > 0, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("↑") }
+                    TextButton({ DownloadCenter.move(d.url, 1) }, enabled = idx < q.size - 1, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("↓") }
+                    TextButton({ DownloadCenter.cancelUrl(d.url) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}

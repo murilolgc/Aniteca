@@ -1,5 +1,10 @@
-Aniteca 0.16.3
+Aniteca 0.16.4
 
+- Fila de downloads (1 por vez, do mais leve ao mais pesado) com tela em Ajustes → Downloads: pausar/retomar, trocar a ordem e cancelar.
+- Download de vídeo acha o vídeo como o player faz (inclusive abrindo um navegador invisível e clicando no player); séries viram um download por episódio/capítulo.
+- Categorias: arraste pela alça ☰ para mudar a ordem.
+
+Da 0.16.3:
 - Bloqueador de anúncios em todo acesso à web do app (busca, páginas, miniaturas, downloads e navegadores internos). Interruptor em Ajustes, ligado por padrão; a lista de servidores de anúncio se atualiza sozinha uma vez por semana.
 - Busca sem resultados que são anúncio; capítulos e páginas de mangá sem blocos de anúncio.
 

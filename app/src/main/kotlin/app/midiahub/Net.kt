@@ -504,6 +504,22 @@ object Net {
     /** Uma versão do vídeo: endereço, altura (p) se o app souber, e se é lista HLS. */
     class VVar(val url: String, val height: Int?, val hls: Boolean)
 
+    /** Tamanho estimado do download em bytes (0 = não deu para saber): arquivo direto = o que o servidor informa; HLS = duração x taxa típica da qualidade. */
+    fun estimateBytes(v: VVar, ref: String, ck: String): Long = try {
+        if (v.hls) {
+            val txt = text(v.url, ref, ck); var dur = 0.0
+            Regex("#EXTINF:([0-9.]+)").findAll(txt).forEach { dur += it.groupValues[1].toDoubleOrNull() ?: 0.0 }
+            val h = v.height ?: 720
+            val kbps = when { h <= 240 -> 400; h <= 360 -> 700; h <= 480 -> 1200; h <= 720 -> 2500; h <= 1080 -> 5000; else -> 8000 }
+            (dur * kbps * 125).toLong()
+        } else {
+            dlHttp.newCall(dlReq(v.url, ck, ref, 0, 0L).newBuilder().header("Range", "bytes=0-0").build()).execute().use { r ->
+                r.header("Content-Range")?.substringAfter('/')?.toLongOrNull()
+                    ?: (if (r.code == 200) r.header("Content-Length")?.toLongOrNull() else null) ?: 0L
+            }
+        }
+    } catch (e: Exception) { 0L }
+
     private fun text(u: String, referer: String, cookie: String): String {
         val ref = streamRef[u] ?: referer
         val first = dlStrategy(u)

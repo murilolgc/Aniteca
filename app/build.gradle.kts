@@ -4,7 +4,7 @@ plugins {
 }
 android {
     namespace = "app.midiahub"; compileSdk = 34
-    defaultConfig { applicationId = "app.midiahub"; minSdk = 26; targetSdk = 34; versionCode = 27; versionName = "0.16.3" }
+    defaultConfig { applicationId = "app.midiahub"; minSdk = 26; targetSdk = 34; versionCode = 28; versionName = "0.16.4" }
     // Assinatura fixa "Aniteca": só existe no GitHub Actions (segredos do repositório). Sem ela, usa a chave de teste.
     val keyPath = System.getenv("ANITECA_KEYSTORE")
     val hasKey = keyPath != null && file(keyPath).exists()

@@ -4,6 +4,13 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.4",
+        added = listOf("Fila de downloads: 1 por vez, sempre do mais leve para o mais pesado; Ajustes → Downloads mostra a fila com pausar/retomar (um ou todos), subir/descer na fila e cancelar",
+            "Categorias: arraste pela alça ☰ para mudar a ordem (é a mesma ordem das abas da biblioteca)"),
+        changed = listOf("Download de vídeo agora acha o vídeo como o player faz: abre a página, entra nos players embutidos e, se precisar, abre um navegador invisível, fecha o pop-up e clica no player; só então começa a baixar",
+            "Baixar um anime ou mangá que é uma série (lista de episódios/capítulos) coloca cada episódio/capítulo na fila",
+            "Link do vídeo expirado ou 403 no meio do download: o app procura o vídeo de novo antes de tentar outra vez"),
+        removed = emptyList()),
     Version("0.16.3",
         added = listOf("Bloqueador de anúncios em todo acesso à web do app: busca, leitura das páginas, miniaturas, downloads e os navegadores internos (modo compatível, login, busca e página renderizada)",
             "Ajustes: interruptor \"Bloqueador de anúncios\" (ligado por padrão) com o contador de anúncios bloqueados; a lista de servidores de anúncio se atualiza sozinha uma vez por semana"),

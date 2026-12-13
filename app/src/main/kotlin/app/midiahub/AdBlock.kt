@@ -150,7 +150,8 @@ object AdBlock {
     }
     private fun update(f: File) {
         val c = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()   // cliente à parte: não passa pelo próprio bloqueador
-        c.newCall(Request.Builder().url(LIST_URL).header("User-Agent", Net.UA).build()).execute().use { r ->
+        val r = c.newCall(Request.Builder().url(LIST_URL).header("User-Agent", Net.UA).build()).execute()
+        try {
             if (!r.isSuccessful) return
             val txt = r.body?.string() ?: return
             val set = parse(txt.lines())
@@ -158,6 +159,6 @@ object AdBlock {
             val tmp = File(f.path + ".tmp"); tmp.writeText(txt)
             if (f.exists()) f.delete()
             tmp.renameTo(f); extra = set
-        }
+        } finally { r.close() }
     }
 }

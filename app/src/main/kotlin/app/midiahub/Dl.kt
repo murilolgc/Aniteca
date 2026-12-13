@@ -31,28 +31,75 @@ import java.util.concurrent.ConcurrentHashMap
 /** Jogada de dentro do download quando o usuário cancela (o progresso avisa e a rotina para). */
 class DlCancelled : RuntimeException("cancelado")
 
+enum class DlState { WAITING, PREPARING, READY, DOWNLOADING, PAUSED }
+/** Linha da fila de downloads (para a tela de Ajustes). [bytes] = tamanho estimado (0 = ainda não se sabe). */
+class DlView(val url: String, val title: String, val state: DlState, val bytes: Long)
+
 /**
  * Central de downloads do app inteiro (não depende da tela aberta): os downloads continuam com o app minimizado ou fechado,
- * porque rodam num serviço em primeiro plano (aparece a notificação "baixando"). Estados de cada item:
- *  - baixando: está em [running] (o botão enche como barra);
- *  - interrompido (conexão caiu, erro, app encerrado): fica salvo no item como dlStatus = "INT"; o botão continua no modo
- *    "baixando", só que azul, e um toque RETOMA (o pedaço já baixado é reaproveitado);
+ * porque rodam num serviço em primeiro plano (aparece a notificação "baixando").
+ *
+ * FILA: baixa 1 item por vez, para o app e o site não sobrecarregarem. Cada item passa por:
+ *  1. preparação (como o player faz para assistir: abre a página, acha o vídeo, clica no player se precisar e estima o tamanho;
+ *     se for uma série, vira um download de cada episódio) — feita 2 por vez nos primeiros 12 da fila;
+ *  2. download — sempre do mais leve para o mais pesado, a não ser que a ordem tenha sido escolhida à mão em Ajustes → Downloads.
+ * Estados de cada item no botão da biblioteca:
+ *  - na fila / baixando: está em [running] (o botão enche como barra);
+ *  - pausado ou interrompido (conexão caiu, erro, app encerrado): dlStatus = "INT"; o botão fica azul e um toque RETOMA (o pedaço já baixado é reaproveitado);
  *  - tocar no botão enquanto baixa CANCELA e apaga o que já tinha sido baixado, para não ocupar espaço.
  */
 object DownloadCenter {
     private class Run { @Volatile var cancelled = false }
+    private class Entry(val backend: Backend, val item: Item, val maxHeight: Int, val warn: (Item, String) -> Unit, val expand: ((Item, List<Episode>) -> Unit)?) {
+        @Volatile var state = DlState.WAITING
+        @Volatile var plan: DlPlan? = null
+        @Volatile var run = Run()
+        @Volatile var pauseReq = false
+        @Volatile var readyAt = 0L
+    }
+
+    private const val SLOTS = 1            // downloads ao mesmo tempo
+    private const val PREP_PARALLEL = 2    // preparações ao mesmo tempo
+    private const val WINDOW = 12          // quantos da frente da fila são preparados antes da vez
+    private const val READY_ENOUGH = 3     // prontos suficientes para já escolher o mais leve
+    private const val READY_WAIT_MS = 8000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val runs = ConcurrentHashMap<String, Run>()
-    private val gate = Semaphore(2)   // 2 por vez: com 3 ou mais juntos, muitos sites respondem 403/429 e o app acaba bloqueado
     private val lock = Any()
+    private val entries = ArrayList<Entry>()
+    private val kick = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    @Volatile private var timerArmed = false
 
     var running by mutableStateOf<Set<String>>(emptySet())
+        private set
+    var queueView by mutableStateOf<List<DlView>>(emptyList())
+        private set
+    /** true = a ordem da fila foi escolhida à mão (não reordena sozinha pelo tamanho). */
+    var manualOrder by mutableStateOf(false)
         private set
     val progress = mutableStateMapOf<String, Float>()
     @Volatile var appCtx: Context? = null
 
-    private fun mark(url: String, on: Boolean) { synchronized(lock) { running = if (on) running + url else running - url } }
+    init { scope.launch { for (u in kick) schedule() } }
+    private fun poke() { kick.trySend(Unit) }
+
+    private fun weightOf(e: Entry): Long = e.plan?.weight?.takeIf { it > 0 } ?: (Long.MAX_VALUE / 4)
+
+    /** Ordem em que a fila aparece (e é executada): à mão = a lista; automática = baixando, prontos do mais leve ao mais pesado, o resto, pausados. */
+    private fun displayOrder(): List<Entry> {
+        if (manualOrder) return entries.toList()
+        val dl = entries.filter { it.state == DlState.DOWNLOADING }
+        val ready = entries.filter { it.state == DlState.READY }.sortedBy { weightOf(it) }
+        val rest = entries.filter { it.state == DlState.WAITING || it.state == DlState.PREPARING }
+        val paused = entries.filter { it.state == DlState.PAUSED }
+        return dl + ready + rest + paused
+    }
+
+    /** Atualiza o que a tela enxerga. Chamar dentro do lock. */
+    private fun publish() {
+        queueView = displayOrder().map { DlView(it.item.pageUrl, it.item.title, it.state, it.plan?.weight ?: 0L) }
+        running = entries.filter { it.state != DlState.PAUSED }.map { it.item.pageUrl }.toSet()
+    }
 
     private fun ensureService() {
         val c = appCtx ?: return
@@ -64,56 +111,142 @@ object DownloadCenter {
 
     /**
      * Enfileira vários downloads de uma vez (ex.: 3000 itens importados). Marca todos de uma vez só e liga o serviço uma vez só,
-     * em vez de mexer na tela milhares de vezes; só 3 baixam ao mesmo tempo e o resto espera na fila.
+     * em vez de mexer na tela milhares de vezes. [expand] recebe a lista de episódios quando o item enfileirado é uma série.
      */
-    fun startMany(backend: Backend, items: List<Item>, maxHeight: Int, warn: (Item, String) -> Unit) {
-        val fresh = ArrayList<Pair<Item, Run>>()
-        for (i in items) { val r = Run(); if (runs.putIfAbsent(i.pageUrl, r) == null) fresh += i to r }
-        if (fresh.isEmpty()) return
-        synchronized(lock) { running = running + fresh.map { it.first.pageUrl } }
-        progress.putAll(fresh.associate { it.first.pageUrl to 0f })
+    fun startMany(backend: Backend, items: List<Item>, maxHeight: Int, expand: ((Item, List<Episode>) -> Unit)? = null, warn: (Item, String) -> Unit) {
+        val touched = ArrayList<String>()
+        synchronized(lock) {
+            val have = entries.map { it.item.pageUrl }.toHashSet()
+            for (i in items) {
+                if (i.pageUrl !in have) { entries += Entry(backend, i, maxHeight, warn, expand); touched += i.pageUrl; have += i.pageUrl }
+                else entries.firstOrNull { it.item.pageUrl == i.pageUrl && it.state == DlState.PAUSED }?.let { resumeLocked(it); touched += i.pageUrl }
+            }
+            publish()
+        }
+        if (touched.isEmpty()) return
+        touched.forEach { if (progress[it] == null) progress[it] = 0f }
         ensureService()
-        for ((item, run) in fresh) launchRun(backend, item, maxHeight, run, warn)
+        val ids = touched.toHashSet()
+        scope.launch { backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl in ids) it.copy(dlStatus = "RUN", dlHeight = maxHeight) else it }) } }
+        poke()
     }
 
-    private fun launchRun(backend: Backend, item: Item, maxHeight: Int, run: Run, warn: (Item, String) -> Unit) {
-        val url = item.pageUrl
+    private fun resumeLocked(e: Entry) {
+        e.run = Run(); e.pauseReq = false; e.readyAt = System.currentTimeMillis()
+        e.state = if (e.plan != null) DlState.READY else DlState.WAITING
+    }
+
+    /** Decide o que fazer agora: preparar os próximos e, se não há download em andamento, escolher o próximo. */
+    private fun schedule() {
+        val prep = ArrayList<Entry>(); var go: Entry? = null; var wait = false
+        synchronized(lock) {
+            val live = entries.filter { it.state != DlState.PAUSED }
+            var slots = PREP_PARALLEL - live.count { it.state == DlState.PREPARING }
+            for (e in live.take(WINDOW)) { if (slots <= 0) break; if (e.state == DlState.WAITING) { e.state = DlState.PREPARING; prep += e; slots-- } }
+            if (live.count { it.state == DlState.DOWNLOADING } < SLOTS) {
+                val ready = live.filter { it.state == DlState.READY }
+                val pending = live.take(WINDOW).any { it.state == DlState.PREPARING || it.state == DlState.WAITING }
+                go = if (manualOrder) live.firstOrNull()?.takeIf { it.state == DlState.READY }
+                else if (ready.isEmpty()) null
+                else if (ready.size >= READY_ENOUGH || !pending || System.currentTimeMillis() - ready.minOf { it.readyAt } >= READY_WAIT_MS) ready.minByOrNull { weightOf(it) }
+                else { wait = true; null }
+                go?.state = DlState.DOWNLOADING
+            }
+            publish()
+        }
+        if (wait && !timerArmed) { timerArmed = true; scope.launch { delay(READY_WAIT_MS + 100); timerArmed = false; poke() } }
+        prep.forEach { launchPrep(it) }
+        go?.let { launchRun(it) }
+    }
+
+    private fun launchPrep(e: Entry) {
+        scope.launch {
+            var plan: DlPlan? = null; var fail: Exception? = null; var expand: List<Episode>? = null
+            try {
+                var tries = 0
+                while (true) {
+                    try { plan = e.backend.prepareDownload(e.item, e.maxHeight); break }
+                    catch (x: java.io.IOException) { if (++tries >= 2) throw x; delay(2000) }
+                }
+            } catch (x: NeedsExpand) { expand = x.episodes }
+            catch (x: kotlinx.coroutines.CancellationException) { throw x }
+            catch (x: Exception) { fail = x }
+            val alive = synchronized(lock) { e in entries }
+            if (!alive) { poke(); return@launch }
+            when {
+                plan != null -> synchronized(lock) { e.plan = plan; if (e.state == DlState.PREPARING) { e.state = DlState.READY; e.readyAt = System.currentTimeMillis() }; publish() }
+                expand != null -> finishExpand(e, expand)
+                else -> failEntry(e, explain(fail ?: RuntimeException("erro")), 0f)
+            }
+            poke()
+        }
+    }
+
+    /** O item era uma série: sai da fila e entram os episódios/capítulos dela. */
+    private suspend fun finishExpand(e: Entry, eps: List<Episode>) {
+        val url = e.item.pageUrl
+        synchronized(lock) { entries.remove(e); publish() }
+        progress.remove(url)
+        e.backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "", dlPct = 0f) else it }) }
+        e.expand?.invoke(e.item, eps) ?: e.warn(e.item, "a página tem ${eps.size} itens, mas não consegui criar os downloads deles")
+    }
+
+    /** Não deu para preparar/baixar: sai da fila, o botão fica azul (um toque tenta de novo) e o aviso é mostrado. */
+    private suspend fun failEntry(e: Entry, msg: String, pct: Float) {
+        val url = e.item.pageUrl
+        synchronized(lock) { entries.remove(e); publish() }
+        progress.remove(url)
+        e.backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "INT", dlPct = pct) else it }) }
+        e.warn(e.item, msg + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
+    }
+
+    private fun launchRun(e: Entry) {
+        val item = e.item; val url = item.pageUrl; val run = e.run
         scope.launch {
             var path: String? = null; var failure: String? = null
             try {
-                gate.withPermit {
-                    if (run.cancelled) throw DlCancelled()
-                    backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "RUN", dlHeight = maxHeight) else it }) }
-                    var attempt = 0; var bestPct = -1f
-                    delay(kotlin.random.Random.nextLong(250, 1100))   // largada escalonada: vários pedidos no mesmo segundo parecem robô e o site bloqueia
-                    while (true) {   // erro de rede/HTTP: espera e tenta de novo (o app troca o disfarce do pedido e procura o link do vídeo de novo)
-                        try { path = backend.download(item, maxHeight) { f -> if (run.cancelled) throw DlCancelled(); progress[url] = f }; break }
-                        catch (e: java.io.IOException) {
-                            if (e is AdBlock.Blocked) throw e      // endereço de anúncio: não adianta tentar de novo
-                            val code = (e as? Net.HttpFail)?.code
-                            val p = progress[url] ?: 0f
-                            if (p > bestPct + 0.02f) { bestPct = p; attempt = 0 }      // andou: zera a contagem de falhas
-                            val max = when { code == 401 || code == 403 -> 5; code == 404 || code == 410 -> 2; code == 429 || (code ?: 0) >= 500 -> 8; else -> 12 }
-                            if (run.cancelled || ++attempt > max) throw e
-                            delay(when { code == 401 || code == 403 -> 2500L * attempt; code == 429 || (code ?: 0) >= 500 -> minOf(60_000L, 6000L * attempt); else -> minOf(30_000L, 2000L * attempt) })
-                        }
+                delay(kotlin.random.Random.nextLong(200, 700))   // largada escalonada: pedidos colados parecem robô e o site bloqueia
+                if (run.cancelled) throw DlCancelled()
+                var attempt = 0; var bestPct = -1f
+                while (true) {   // erro de rede/HTTP: espera e tenta de novo (troca o disfarce do pedido e procura o link do vídeo de novo)
+                    try {
+                        val plan = e.plan ?: e.backend.prepareDownload(item, e.maxHeight).also { e.plan = it }
+                        path = e.backend.runDownload(item, plan) { f -> if (run.cancelled) throw DlCancelled(); progress[url] = f }
+                        break
+                    } catch (x: NeedsExpand) { throw x
+                    } catch (x: java.io.IOException) {
+                        if (x is AdBlock.Blocked) throw x      // endereço de anúncio: não adianta tentar de novo
+                        val code = (x as? Net.HttpFail)?.code
+                        val p = progress[url] ?: 0f
+                        if (p > bestPct + 0.02f) { bestPct = p; attempt = 0 }      // andou: zera a contagem de falhas
+                        val max = when { code == 401 || code == 403 -> 5; code == 404 || code == 410 -> 2; code == 429 || (code ?: 0) >= 500 -> 8; else -> 12 }
+                        if (run.cancelled || ++attempt > max) throw x
+                        e.plan = null   // links de vídeo costumam expirar: na próxima tentativa o app procura o vídeo de novo
+                        delay(when { code == 401 || code == 403 -> 2500L * attempt; code == 429 || (code ?: 0) >= 500 -> minOf(60_000L, 6000L * attempt); else -> minOf(30_000L, 2000L * attempt) })
                     }
                 }
-            } catch (e: DlCancelled) {
-            } catch (e: kotlinx.coroutines.CancellationException) { throw e
-            } catch (e: Exception) { failure = explain(e) }
+            } catch (x: DlCancelled) {
+            } catch (x: NeedsExpand) { finishExpand(e, x.episodes); poke(); return@launch
+            } catch (x: kotlinx.coroutines.CancellationException) { throw x
+            } catch (x: Exception) { failure = explain(x) }
             val pct = progress[url] ?: 0f
             val fin = path
-            backend.mutate { l -> l.copy(items = l.items.map { i ->
+            val paused = e.pauseReq
+            val byUser = run.cancelled && !paused
+            e.backend.mutate { l -> l.copy(items = l.items.map { i ->
                 if (i.pageUrl != url) i else when {
-                    run.cancelled -> i.copy(dlStatus = "", dlPct = 0f)
+                    byUser -> i.copy(dlStatus = "", dlPct = 0f)
                     fin != null -> i.copy(localPath = fin, dlStatus = "", dlPct = 0f)
-                    else -> i.copy(dlStatus = "INT", dlPct = pct)      // interrompido: o botão fica azul e um toque retoma
+                    else -> i.copy(dlStatus = "INT", dlPct = pct)      // interrompido ou pausado: o botão fica azul e um toque retoma
                 } }) }
-            val cur = runs[url]
-            if (run.cancelled && cur == null) backend.discardDownload(item)   // cancelou: nada fica ocupando espaço
-            if (cur === run || cur == null) { runs.remove(url, run); mark(url, false); progress.remove(url) }
-            if (failure != null && !run.cancelled) warn(item, failure + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
+            if (byUser) e.backend.discardDownload(item)   // cancelou: nada fica ocupando espaço
+            synchronized(lock) {
+                if (paused && fin == null && failure == null) e.state = DlState.PAUSED else entries.remove(e)
+                publish()
+            }
+            if (!(paused && fin == null && failure == null)) progress.remove(url)
+            if (failure != null && !byUser) e.warn(item, failure + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
+            poke()
         }
     }
 
@@ -129,22 +262,70 @@ object DownloadCenter {
         }
     }
 
-    /** Cancela o download (se estiver rodando) e apaga o que já foi baixado dele. */
+    // ---------- controles da tela Ajustes → Downloads ----------
+    /** Pausa um download (o pedaço já baixado fica guardado; o botão do item fica azul). */
+    fun pause(url: String) {
+        var e: Entry? = null
+        synchronized(lock) {
+            e = entries.firstOrNull { it.item.pageUrl == url && it.state != DlState.PAUSED } ?: return@synchronized
+            val x = e!!
+            if (x.state == DlState.DOWNLOADING) { x.pauseReq = true; x.run.cancelled = true }   // a rotina de download percebe e para; ela marca "pausado"
+            else x.state = DlState.PAUSED
+            publish()
+        }
+        val x = e ?: return
+        if (x.state == DlState.PAUSED) {
+            val pct = progress[url] ?: x.item.dlPct
+            scope.launch { x.backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "INT", dlPct = pct) else it }) } }
+        }
+        poke()
+    }
+    fun resume(url: String) {
+        var e: Entry? = null
+        synchronized(lock) { e = entries.firstOrNull { it.item.pageUrl == url && it.state == DlState.PAUSED }?.also { resumeLocked(it) }; publish() }
+        val x = e ?: return
+        ensureService()
+        scope.launch { x.backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "RUN") else it }) } }
+        poke()
+    }
+    fun pauseAll() { val urls = synchronized(lock) { entries.filter { it.state != DlState.PAUSED }.map { it.item.pageUrl } }; urls.forEach { pause(it) } }
+    fun resumeAll() { val urls = synchronized(lock) { entries.filter { it.state == DlState.PAUSED }.map { it.item.pageUrl } }; urls.forEach { resume(it) } }
+    /** Sobe ([delta] = -1) ou desce (+1) um item na fila. Mexer na ordem passa a fila para o modo "ordem escolhida por mim". */
+    fun move(url: String, delta: Int) {
+        synchronized(lock) {
+            val d = displayOrder().toMutableList()
+            val i = d.indexOfFirst { it.item.pageUrl == url }; val j = i + delta
+            if (i < 0 || j < 0 || j >= d.size) return@synchronized
+            java.util.Collections.swap(d, i, j)
+            entries.clear(); entries.addAll(d); manualOrder = true; publish()
+        }
+        poke()
+    }
+    /** Volta para a ordem automática: sempre o mais leve primeiro. */
+    fun lightFirst() { synchronized(lock) { manualOrder = false; publish() }; poke() }
+    /** Cancela um item da fila pela tela de Downloads. */
+    fun cancelUrl(url: String) {
+        val e = synchronized(lock) { entries.firstOrNull { it.item.pageUrl == url } } ?: return
+        cancel(e.backend, e.item)
+    }
+
+    /** Cancela o download (se estiver na fila ou rodando) e apaga o que já foi baixado dele. */
     fun cancel(backend: Backend, item: Item) {
         val url = item.pageUrl
-        val r = runs.remove(url)
-        r?.cancelled = true
-        mark(url, false); progress.remove(url)
+        val e = synchronized(lock) { entries.firstOrNull { it.item.pageUrl == url }?.also { entries.remove(it); publish() } }
+        e?.run?.cancelled = true
+        progress.remove(url)
         scope.launch {
-            if (runs[url] == null) backend.discardDownload(item)
+            backend.discardDownload(item)
             backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "", dlPct = 0f) else it }) }
+            poke()
         }
     }
 
     /** Sair da conta: para tudo (a pasta de downloads é apagada logo depois). */
     fun cancelAll() {
-        runs.values.forEach { it.cancelled = true }
-        runs.clear(); synchronized(lock) { running = emptySet() }; progress.clear()
+        synchronized(lock) { entries.forEach { it.run.cancelled = true }; entries.clear(); manualOrder = false; publish() }
+        progress.clear()
     }
 }
 

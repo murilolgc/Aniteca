@@ -1,12 +1,18 @@
 package app.midiahub
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -30,10 +36,33 @@ import androidx.compose.ui.unit.dp
         val m = HashMap<String, Int>()
         for (i in lib.items) if (i.kind == kind) for (c in i.categories) m[c] = (m[c] ?: 0) + 1
         m }
+    // ordem das categorias: arraste pela alça ☰ (a ordem é a mesma das abas da biblioteca)
+    val listState = rememberLazyListState()
+    var order by remember(cats.map { it.name }) { mutableStateOf(cats.map { it.name }) }
+    var dragging by remember { mutableStateOf<String?>(null) }
+    var dragDy by remember { mutableStateOf(0f) }
+    var settling by remember { mutableStateOf(false) }
+    LaunchedEffect(order) { if (settling) { withFrameNanos { }; withFrameNanos { }; settling = false } }   // espera a lista se reposicionar antes de aceitar outra troca
+    val shown = order.mapNotNull { n -> cats.firstOrNull { it.name == n } }
+    fun dragBy(dy: Float) {
+        dragDy += dy
+        if (settling) return
+        val info = listState.layoutInfo.visibleItemsInfo
+        val cur = info.firstOrNull { it.key == dragging } ?: return
+        val center = cur.offset + cur.size / 2f + dragDy
+        val target = info.firstOrNull { it.key != dragging && it.key in order && center > it.offset && center < it.offset + it.size } ?: return
+        val from = order.indexOf(dragging); val to = order.indexOf(target.key)
+        if (from < 0 || to < 0 || from == to) return
+        val newOffset = if (to < from) target.offset else cur.offset + target.size
+        order = order.toMutableList().apply { add(to, removeAt(from)) }
+        dragDy += (cur.offset - newOffset).toFloat()
+        settling = true
+    }
+    fun endDrag() { if (dragging != null) st.reorderCategories(order); dragging = null; dragDy = 0f; settling = false }
     Column(Modifier.fillMaxSize()) {
         Text("Categorias", style = MaterialTheme.typography.titleLarge)
         TabRow(selectedTabIndex = tab) { listOf("Animes", "Mangás").forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t) }) } }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+        LazyColumn(Modifier.weight(1f), state = listState, verticalArrangement = Arrangement.spacedBy(2.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -44,13 +73,23 @@ import androidx.compose.ui.unit.dp
                     if (cats.isEmpty()) Text("Nenhuma categoria de ${kindLabel(kind)} ainda.", style = MaterialTheme.typography.bodyMedium)
                 }
             }
-            items(cats, key = { it.name }) { c ->
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+            items(shown, key = { it.name }) { c ->
+                val isDragged = dragging == c.name
+                Column(Modifier.fillMaxWidth().zIndex(if (isDragged) 1f else 0f)
+                    .graphicsLayer { translationY = if (isDragged) dragDy else 0f }
+                    .then(if (isDragged) Modifier.background(MaterialTheme.colorScheme.surfaceVariant) else Modifier)
+                    .padding(vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("☰", Modifier.pointerInput(c.name) {
+                            detectDragGestures(
+                                onDragStart = { dragging = c.name; dragDy = 0f; settling = false },
+                                onDragEnd = { endDrag() }, onDragCancel = { endDrag() },
+                                onDrag = { change, amount -> change.consume(); dragBy(amount.y) })
+                        }.padding(end = 6.dp, top = 6.dp, bottom = 6.dp), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(c.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
                         if (c.nsfw) NsfwTag()
                     }
-                    Text("${counts[c.name] ?: 0} item(ns)" + (if (c.kind == null) " · vale para todos os tipos" else ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${counts[c.name] ?: 0} item(ns)" + (if (c.kind == null) " · vale para todos os tipos" else "") + (if (shown.size > 1 && c.name == shown.first().name) " · arraste ☰ para mudar a ordem" else ""), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton({ members = c }) { Text("☑ Itens") }
                         TextButton({ renaming = c }) { Text("✎ Renomear") }
