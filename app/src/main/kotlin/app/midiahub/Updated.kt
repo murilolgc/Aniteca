@@ -10,8 +10,8 @@ import android.os.Build
 
 /**
  * Depois que o Android termina de instalar uma versão nova do Aniteca por cima da antiga, ele avisa o app.
- * Aqui o app tenta abrir sozinho; como o Android 10+ costuma bloquear abrir telas em segundo plano,
- * também mostra uma notificação "Aniteca atualizado" que abre o app com um toque.
+ * Aqui o app reabre sozinho (o Android 10+ só deixa abrir tela em segundo plano se "Exibir sobre outros apps" estiver liberado);
+ * se não conseguir, mostra uma notificação "Aniteca atualizado" que abre o app com um toque.
  */
 class UpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {

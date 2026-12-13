@@ -38,6 +38,8 @@ interface Backend {
     suspend fun discoverCategories(base: String): List<SiteCat>
     suspend fun resolveVideo(pageUrl: String): String?
     suspend fun resolveVideos(pageUrl: String): List<String>
+    /** Capítulos chamados "Issue N"/"Edição N" na página da obra (3 ou mais), senão vazio: evita tratar as capas dos issues como páginas do mangá. */
+    suspend fun issueChapters(pageUrl: String): List<Episode>
     /** Qualidades (p) que a página do vídeo oferece, da maior para a menor; vazio = uma só (ou não deu para saber): aí o download não pergunta qualidade. */
     suspend fun videoQualities(pageUrl: String): List<Int>
     suspend fun resolveImages(pageUrl: String): List<String>

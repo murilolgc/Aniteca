@@ -47,7 +47,7 @@ import androidx.compose.foundation.background
     val list = if (sortDesc) eps.reversed() else eps
     val srcName = lib.sources.firstOrNull { it.baseUrl == book.sourceUrl }?.name ?: ""
     val idx = remember(eps) { eps.mapIndexed { i, e -> e.url to i }.toMap() }
-    fun epItem(e: Episode): Item = itemBy[e.url] ?: Item(e.url, book.sourceUrl, book.title + " · " + e.title, book.thumb, book.kind, book.adult, categories = book.categories)
+    fun epItem(e: Episode): Item = itemBy[e.url] ?: Item(e.url, book.sourceUrl, book.title + " · " + e.title, book.thumb, book.kind, book.adult, categories = book.categories, epOf = book.pageUrl)
 
     Box(Modifier.fillMaxSize()) {
         TintBackdrop(book.thumb)

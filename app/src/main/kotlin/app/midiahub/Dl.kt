@@ -194,8 +194,8 @@ object DownloadCenter {
     /** Não deu para preparar/baixar: sai da fila, o botão fica azul (um toque tenta de novo) e o aviso é mostrado. */
     private suspend fun failEntry(e: Entry, msg: String, pct: Float) {
         val url = e.item.pageUrl
-        synchronized(lock) { entries.remove(e); publish() }
-        progress.remove(url)
+        synchronized(lock) { e.state = DlState.PAUSED; publish() }   // fica na lista de downloads, esperando
+        if (pct > 0f) progress[url] = pct else progress.remove(url)
         e.backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "INT", dlPct = pct) else it }) }
         e.warn(e.item, msg + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
     }
@@ -240,11 +240,13 @@ object DownloadCenter {
                     else -> i.copy(dlStatus = "INT", dlPct = pct)      // interrompido ou pausado: o botão fica azul e um toque retoma
                 } }) }
             if (byUser) e.backend.discardDownload(item)   // cancelou: nada fica ocupando espaço
+            // download incompleto (pausado, erro, conexão que caiu): continua na lista de downloads, esperando; só sai se terminou ou se você cancelou
+            val keep = fin == null && !byUser
             synchronized(lock) {
-                if (paused && fin == null && failure == null) e.state = DlState.PAUSED else entries.remove(e)
+                if (keep) e.state = DlState.PAUSED else entries.remove(e)
                 publish()
             }
-            if (!(paused && fin == null && failure == null)) progress.remove(url)
+            if (!keep) progress.remove(url)
             if (failure != null && !byUser) e.warn(item, failure + (if (pct > 0f) " (parou em ${(pct * 100).toInt()}%)" else ""))
             poke()
         }
@@ -304,6 +306,26 @@ object DownloadCenter {
     }
     /** Volta para a ordem automática: sempre o mais leve primeiro. */
     fun lightFirst() { synchronized(lock) { manualOrder = false; publish() }; poke() }
+    /** O item está na fila de downloads (baixando, esperando ou incompleto)? */
+    fun has(url: String): Boolean = queueView.any { it.url == url }
+
+    /**
+     * Downloads que ficaram incompletos (erro, conexão, app fechado) voltam para a lista de downloads, esperando (pausados):
+     * o pedaço já baixado fica guardado e o ▶ (ou o botão azul do item) continua de onde parou.
+     */
+    fun restore(backend: Backend, items: List<Item>, expandFor: (Int) -> ((Item, List<Episode>) -> Unit)?, warn: (Item, String) -> Unit) {
+        val added = ArrayList<Item>()
+        synchronized(lock) {
+            val have = entries.map { it.item.pageUrl }.toHashSet()
+            for (i in items) if (i.localPath == null && i.pageUrl !in have) {
+                entries += Entry(backend, i, i.dlHeight, warn, expandFor(i.dlHeight)).also { it.state = DlState.PAUSED }
+                added += i; have += i.pageUrl
+            }
+            publish()
+        }
+        added.forEach { if (it.dlPct > 0f && progress[it.pageUrl] == null) progress[it.pageUrl] = it.dlPct }
+    }
+
     /** Cancela um item da fila pela tela de Downloads. */
     fun cancelUrl(url: String) {
         val e = synchronized(lock) { entries.firstOrNull { it.item.pageUrl == url } } ?: return

@@ -113,7 +113,7 @@ object Similar {
         val trust = hash == 0L || lib.items.count { it.thumbHash != 0L && ham(it.thumbHash, hash) <= 2 } < 4   // a mesma "capa" em 4+ itens = imagem padrão do site: não vale como prova
         var best: Dup? = null; var bestScore = 0.0
         for (i in lib.items) {
-            if (i.kind != kind) continue
+            if (i.kind != kind || i.epOf.isNotEmpty()) continue
             val (b2, n2) = split(i.title)
             if (n != n2) continue                       // número ao lado diferente (ou só um tem): continuação/episódio, não é repetição
             val ts = titleSim(b, b2)
@@ -134,7 +134,7 @@ object Similar {
     fun needsHash(lib: Library, title: String, kind: Kind): List<Item> {
         val (b, n) = split(title)
         return lib.items.filter { i ->
-            i.kind == kind && i.thumbHash == 0L && !i.thumb.isNullOrBlank() && split(i.title).let { (b2, n2) -> n == n2 && titleSim(b, b2) >= 0.25 }
+            i.kind == kind && i.epOf.isEmpty() && i.thumbHash == 0L && !i.thumb.isNullOrBlank() && split(i.title).let { (b2, n2) -> n == n2 && titleSim(b, b2) >= 0.25 }
         }.take(12)
     }
 

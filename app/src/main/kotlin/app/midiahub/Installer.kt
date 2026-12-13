@@ -28,6 +28,16 @@ object Installer {
             } catch (e: Exception) { /* sem tela de permissão neste aparelho */ }
             return "Ative \"Permitir desta fonte\" para o Aniteca e volte aqui para tocar em Instalar de novo."
         }
+        // Android fecha o app quando ele mesmo é atualizado; só com "Exibir sobre outros apps" liberado o app consegue se reabrir sozinho depois (Android 10+).
+        // Pede UMA vez; se você não liberar, a atualização instala do mesmo jeito e o app reabre pela notificação.
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(ctx)) {
+            val prefs = ctx.getSharedPreferences("aniteca_update", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("overlayAsked", false)) {
+                prefs.edit().putBoolean("overlayAsked", true).apply()
+                try { ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return "Para o Aniteca reabrir sozinho depois de atualizar, ative \"Permitir exibir sobre outros apps\" e volte aqui para tocar em Instalar agora. Se preferir não ativar, toque em Instalar agora de novo: ele atualiza e o app reabre pela notificação." } catch (e: Exception) { }
+            }
+        }
         val f = File(path)
         if (!f.exists() || f.length() < 100_000) return "O arquivo da atualização não está completo. Toque em Baixar de novo."
         return try { session(ctx, f); null } catch (e: Throwable) { viewInstall(ctx, f) }

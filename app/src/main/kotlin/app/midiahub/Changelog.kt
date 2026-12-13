@@ -4,6 +4,19 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.16.9",
+        added = emptyList(),
+        changed = listOf("Atualização: depois de instalar, o app reabre sozinho (liberando \"Exibir sobre outros apps\" uma vez); sem isso, reabre pela notificação",
+            "Downloads incompletos (erro, conexão, app fechado) ficam na lista de downloads, esperando, para continuar de onde pararam",
+            "Vídeo: voltar (botão do celular ou do player) sai do vídeo e volta para a página anterior; o botão de tela cheia saiu, pois o vídeo já abre em tela cheia",
+            "Vídeo: o cadeado agora só trava a rotação da tela"),
+        removed = emptyList()),
+    Version("0.16.8",
+        added = listOf("Biblioteca: segurar um grupo (capas empilhadas) seleciona todos os itens dele; aí dá para trocar a categoria ou excluir o grupo inteiro de uma vez"),
+        changed = listOf("Baixar uma série da biblioteca: os episódios ficam dentro dela e não criam mais itens soltos na biblioteca; os que já tinham sido criados foram colocados dentro da série",
+            "Remover uma série também apaga do celular os episódios baixados dela",
+            "Mangás cujos capítulos se chamam \"Issue 1\", \"Issue 2\"... (ou \"Edição N\") agora aparecem como lista de capítulos, e não como páginas"),
+        removed = emptyList()),
     Version("0.16.7",
         added = emptyList(),
         changed = listOf("Baixar vídeo: o app só pergunta a qualidade quando a página oferece mais de uma, e mostra só as que existem (480p, 720p, 1080p...); se só tem uma, baixa direto",

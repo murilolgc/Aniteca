@@ -25,7 +25,7 @@ import coil3.compose.AsyncImage
 /** Item de um episódio/capítulo: o da biblioteca (se já estiver lá) ou um novo, com o nome "Série · Episódio". */
 fun epItemOf(lib: Library, parent: Item, e: Episode): Item =
     lib.items.firstOrNull { it.pageUrl == e.url }
-        ?: Item(e.url, parent.sourceUrl, parent.title + " · " + e.title, parent.thumb, parent.kind, parent.adult, categories = parent.categories)
+        ?: Item(e.url, parent.sourceUrl, parent.title + " · " + e.title, parent.thumb, parent.kind, parent.adult, categories = parent.categories, epOf = parent.pageUrl)
 
 /** "Episódio 12" detectado pelo app (do número que o site dá ou do que está no título/endereço), para aparecer embaixo do nome. */
 fun epLabel(e: Episode, word: String = "Episódio"): String? {

@@ -90,6 +90,10 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val live = DownloadCenter.running
         backend.mutate { l -> if (l.items.none { it.dlStatus == "RUN" && it.pageUrl !in live }) l
             else l.copy(items = l.items.map { if (it.dlStatus == "RUN" && it.pageUrl !in live) it.copy(dlStatus = "INT") else it }) }
+        // downloads incompletos da última vez voltam para a lista de downloads, esperando
+        lib.items.filter { it.dlStatus == "INT" && it.localPath == null }.takeIf { it.isNotEmpty() }?.let { waiting ->
+            DownloadCenter.restore(backend, waiting, { h -> { p: Item, eps: List<Episode> -> expandSeries(p, eps, h) } }) { i, m -> dlWarn(i, m) }
+        }
         // a parte de Imagens foi removida do app: apaga o que existia (itens, downloads, categorias) e converte as fontes de imagem em quadrinho
         val imgs = lib.items.filter { it.kind == Kind.IMAGE }
         if (imgs.isNotEmpty() || lib.categories.any { it.kind == Kind.IMAGE } || lib.sources.any { it.kind == Kind.IMAGE || Kind.IMAGE in it.extraKinds } || lib.settings.libraryType > 1) {
@@ -250,7 +254,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun removeSource(s: Source) {
         val victims = lib.items.filter { it.sourceUrl == s.baseUrl }
         val urls = victims.map { it.pageUrl }.toHashSet()
-        victims.forEach { if (it.pageUrl in downloading) DownloadCenter.cancel(backend, it) }
+        victims.forEach { if (DownloadCenter.has(it.pageUrl)) DownloadCenter.cancel(backend, it) }
         scope.launch {
             kotlinx.coroutines.withContext(Dispatchers.IO) { victims.forEach { i -> i.localPath?.let { backend.deleteLocal(it) }; try { backend.discardDownload(i) } catch (e: Exception) { } } }
             backend.mutate { l -> l.copy(
@@ -557,7 +561,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         scope.launch {
             analyzing = true
             try {
-                val todo = lib.items.filter { it.thumbHash == 0L && !it.thumb.isNullOrBlank() }
+                val todo = lib.items.filter { it.epOf.isEmpty() && it.thumbHash == 0L && !it.thumb.isNullOrBlank() }
                 val gate = Semaphore(4); var n = 0
                 for (chunk in todo.chunked(12)) {
                     val got = coroutineScope { chunk.map { i -> async { gate.withPermit { i.pageUrl to (try { withTimeoutOrNull(8000) { backend.thumbHash(i.thumb!!, i.pageUrl) } } catch (e: Exception) { null }) } } }.awaitAll() }
@@ -625,7 +629,11 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun downloadMany(items: List<Item>, maxHeight: Int = 0) {
         val now = backend.nowMs()
         mutate { l -> val have = l.items.map { it.pageUrl }.toSet()
-            l.copy(items = l.items + items.filter { it.pageUrl !in have }.map { it.copy(updatedMs = now, addedMs = now) }) }
+            val fresh = items.filter { it.pageUrl !in have }.map { it.copy(updatedMs = now, addedMs = now) }
+            // episódios ficam dentro da série (epOf) e não aparecem soltos; se a série ainda não está na biblioteca, ela entra (é nela que o episódio baixado fica)
+            val parents = fresh.filter { it.epOf.isNotEmpty() && it.epOf !in have }.distinctBy { it.epOf }
+                .map { Item(it.epOf, it.sourceUrl, it.title.substringBefore(" · "), it.thumb, it.kind, it.adult, categories = it.categories, updatedMs = now, addedMs = now) }
+            l.copy(items = l.items + parents + fresh) }
         val todo = items.filter { it.localPath == null && it.pageUrl !in downloading }
         if (todo.isEmpty()) return
         if (downloading.isEmpty()) dlFails = 0
@@ -643,10 +651,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         item.localPath?.let { backend.deleteLocal(it) }
         mutate(sync = false) { l -> l.copy(items = l.items.map { if (it.pageUrl == item.pageUrl) it.copy(localPath = null) else it }) }
     }
-    fun removeItem(item: Item) {
-        item.localPath?.let { backend.deleteLocal(it) }
-        mutate { l -> l.copy(items = l.items.filter { it.pageUrl != item.pageUrl }, pendingDeletes = l.pendingDeletes + "items|${item.pageUrl}") }
-    }
+    fun removeItem(item: Item) = removeItems(listOf(item))
     fun setCategories(item: Item, cats: List<String>) = mutate { l ->
         l.copy(items = l.items.map { if (it.pageUrl == item.pageUrl) it.copy(categories = cats.distinct(), updatedMs = backend.nowMs()) else it }) }
     fun setLibraryDl(v: String) = mutate(sync = false) { it.copy(settings = it.settings.copy(libraryDl = v)) }
@@ -681,9 +686,12 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val now = backend.nowMs()
         mutate { l -> l.copy(items = l.items.map { i -> if (i.pageUrl !in urls) i else i.copy(categories = (i.categories.filter { it !in remove } + add).distinct(), updatedMs = now) }) }
     }
-    fun removeItems(items: List<Item>) {
+    fun removeItems(chosen: List<Item>) {
+        // remover uma série leva junto os episódios baixados que ficam dentro dela
+        val parents = chosen.map { it.pageUrl }.toHashSet()
+        val items = chosen + lib.items.filter { it.epOf in parents && it.pageUrl !in parents }
         val urls = items.map { it.pageUrl }.toHashSet()
-        items.forEach { if (it.pageUrl in downloading) DownloadCenter.cancel(backend, it) }
+        items.forEach { if (DownloadCenter.has(it.pageUrl)) DownloadCenter.cancel(backend, it) }
         scope.launch {
             kotlinx.coroutines.withContext(Dispatchers.IO) { items.forEach { i -> i.localPath?.let { backend.deleteLocal(it) } } }
             backend.mutate { l -> l.copy(items = l.items.filter { it.pageUrl !in urls }, pendingDeletes = l.pendingDeletes + urls.map { "items|$it" }) }

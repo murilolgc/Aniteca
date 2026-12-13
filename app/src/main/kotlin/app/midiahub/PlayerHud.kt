@@ -101,7 +101,7 @@ private fun DrawScope.corners(inward: Boolean, w: Float, h: Float, sw: Float) {
 @Composable fun VideoHud(player: Player, title: String, full: Boolean, onFull: (() -> Unit)?, onBack: (() -> Unit)?, zoom: Boolean, onZoom: () -> Unit) {
     val ctx = LocalContext.current
     var show by remember { mutableStateOf(true) }
-    var locked by remember { mutableStateOf(false) }
+    var rotLocked by remember { mutableStateOf(false) }   // cadeado: só trava a rotação da tela (os controles continuam funcionando)
     var playing by remember { mutableStateOf(player.isPlaying) }
     var pos by remember { mutableStateOf(0L) }; var dur by remember { mutableStateOf(0L) }
     var speed by remember { mutableStateOf(1f) }
@@ -112,16 +112,15 @@ private fun DrawScope.corners(inward: Boolean, w: Float, h: Float, sw: Float) {
         player.addListener(l); onDispose { player.removeListener(l) }
     }
     LaunchedEffect(player) { while (true) { if (!dragging) { pos = player.currentPosition; dur = player.duration.coerceAtLeast(0L) }; delay(400) } }
-    LaunchedEffect(show, tick, playing, locked) { if (show && playing && !locked) { delay(3500); show = false } }
+    LaunchedEffect(show, tick, playing) { if (show && playing) { delay(3500); show = false } }
     val white = HUD_WHITE
     val whiteText = ButtonDefaults.textButtonColors(contentColor = white)
-    Box(Modifier.fillMaxSize().pointerInput(locked) {
+    Box(Modifier.fillMaxSize().pointerInput(Unit) {
         detectTapGestures(
             onTap = { show = !show; tick++ },
-            onDoubleTap = { o -> if (!locked) { val back = o.x < size.width / 2; player.seekTo((player.currentPosition + (if (back) -10_000 else 10_000)).coerceAtLeast(0L)); tick++ } })
+            onDoubleTap = { o -> val back = o.x < size.width / 2; player.seekTo((player.currentPosition + (if (back) -10_000 else 10_000)).coerceAtLeast(0L)); tick++ })
     }) {
-        if (show && locked) IconButton({ locked = false; tick++ }, Modifier.align(Alignment.BottomStart).padding(12.dp)) { HudGlyph(HudIcon.LOCK, 26.dp) }
-        if (show && !locked) {
+        if (show) {
             // "blur" preto atrás dos controles: escuro em cima (nome do vídeo) e embaixo (botões e barra), mais leve no meio
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xF0000000), Color(0x73000000), Color(0x73000000), Color(0xF0000000)))))
             Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -135,9 +134,16 @@ private fun DrawScope.corners(inward: Boolean, w: Float, h: Float, sw: Float) {
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ locked = true; show = false }) { HudGlyph(HudIcon.UNLOCK, 24.dp) }
+                    IconButton({
+                        rotLocked = !rotLocked
+                        (ctx as? Activity)?.let { a ->
+                            val land = a.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                            a.requestedOrientation = if (rotLocked) ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                                else if (land) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT }
+                        tick++ }) { HudGlyph(if (rotLocked) HudIcon.LOCK else HudIcon.UNLOCK, 24.dp) }
                     IconButton({ (ctx as? Activity)?.let { a ->
-                        a.requestedOrientation = if (a.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }; tick++ }) { HudGlyph(HudIcon.ROTATE, 24.dp) }
+                        val land = a.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                        a.requestedOrientation = if (land) (if (rotLocked) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT) else (if (rotLocked) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) }; tick++ }) { HudGlyph(HudIcon.ROTATE, 24.dp) }
                     TextButton({ val order = listOf(1f, 1.25f, 1.5f, 2f, 0.75f); speed = order[(order.indexOf(speed) + 1) % order.size]; player.setPlaybackSpeed(speed); tick++ }, colors = whiteText) { Text("%.2fx".format(speed), color = white) }
                     Spacer(Modifier.weight(1f))
                     TextButton({ player.seekTo(player.currentPosition + 85_000); tick++ }, colors = whiteText) { Text("+85 s", color = white) }

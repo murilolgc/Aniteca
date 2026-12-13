@@ -1,4 +1,16 @@
-Aniteca 0.16.7
+Aniteca 0.16.9
+
+- Atualização: depois de instalar, o app reabre sozinho (liberando "Exibir sobre outros apps" uma vez); sem isso, reabre pela notificação.
+- Downloads incompletos ficam na lista de downloads, esperando, para continuar de onde pararam.
+- Vídeo: voltar (do celular ou do player) volta para a página anterior; sem botão de tela cheia (já abre em tela cheia); o cadeado só trava a rotação.
+
+Da 0.16.8:
+
+- Biblioteca: segurar um grupo seleciona todos os itens dele, para trocar a categoria ou excluir o grupo de uma vez.
+- Baixar uma série da biblioteca não cria mais itens soltos: os episódios ficam dentro dela (os já criados foram colocados dentro da série). Remover a série apaga também os episódios baixados.
+- Mangás com capítulos chamados "Issue N" ou "Edição N" aparecem como lista de capítulos.
+
+Da 0.16.7:
 
 - Baixar vídeo: só pergunta a qualidade quando a página oferece mais de uma, e mostra só as que existem; se só tem uma, baixa direto.
 - Sites com vários players: o app lê players de JavaScript (inclusive empacotados), vídeos do Blogger e iframes de carregamento preguiçoso, e ignora o vídeo de fundo do player.

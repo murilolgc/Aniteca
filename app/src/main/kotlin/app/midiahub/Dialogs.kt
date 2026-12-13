@@ -93,7 +93,7 @@ import kotlin.math.roundToInt
         text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(name, { name = it }, label = { Text("Nome") }, singleLine = true)
             if (st.lib.settings.showAdult) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(nsfw, { nsfw = it }); Text("Categoria NSFW") }
-            Text("${st.lib.items.count { c.name in it.categories }} item(ns) nesta categoria.", style = MaterialTheme.typography.labelSmall)
+            Text("${st.lib.items.count { it.epOf.isEmpty() && c.name in it.categories }} item(ns) nesta categoria.", style = MaterialTheme.typography.labelSmall)
         } },
         confirmButton = { TextButton({ if (st.renameCategory(c.name, name, nsfw)) { onRenamed(c.name, name.trim()); onClose() } }) { Text("Salvar") } },
         dismissButton = { TextButton(onClose) { Text("Cancelar") } })

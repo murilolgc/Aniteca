@@ -158,10 +158,10 @@ import kotlin.math.roundToInt
     if (grid) LazyVerticalGrid(GridCells.Adaptive(if (aniy) 110.dp else 150.dp), Modifier.fillMaxSize(),
         horizontalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(if (aniy) 6.dp else 8.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) { header() }
-        gridItems(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(st, lib, e.item, selected); is Group -> GroupCard(st, lib, e) } }
+        gridItems(entries, key = { it.key }) { e -> when (e) { is Single -> LibCard(st, lib, e.item, selected); is Group -> GroupCard(st, lib, e, selected) } }
     } else LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { header() }
-        items(entries, key = { it.key }) { e -> when (e) { is Single -> LibRow(st, lib, e.item, selected); is Group -> GroupRow(st, lib, e) } }
+        items(entries, key = { it.key }) { e -> when (e) { is Single -> LibRow(st, lib, e.item, selected); is Group -> GroupRow(st, lib, e, selected) } }
     }
     }
     }
@@ -304,16 +304,28 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
     }
 }
 
-/** Série detectada (continuações): capas em camadas, contagem, onde parou e o próximo a ver/ler. */
-@Composable fun GroupCard(st: AppState, lib: Library, g: Group) {
+/** Marca (ou desmarca) de uma vez todos os itens de um grupo: assim a categoria e a exclusão valem para o grupo inteiro. */
+fun toggleGroup(selected: SnapshotStateList<String>?, g: Group) {
+    if (selected == null) return
+    val urls = g.items.map { it.pageUrl }
+    if (urls.all { it in selected }) selected.removeAll(urls.toSet()) else urls.forEach { if (it !in selected) selected.add(it) }
+}
+
+/** Série detectada (continuações): capas em camadas, contagem, onde parou e o próximo a ver/ler. Segurar seleciona o grupo todo. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable fun GroupCard(st: AppState, lib: Library, g: Group, selected: SnapshotStateList<String>? = null) {
     val gi = groupInfo(lib, g)
     val k = g.items.first().kind
+    val isSel = selected != null && g.items.isNotEmpty() && g.items.all { selected.contains(it.pageUrl) }
+    val click: () -> Unit = { if (selected?.isNotEmpty() == true) toggleGroup(selected, g) else st.groupKey = g.sKey }
     if (LocalAniyomi.current) {
-        Column(Modifier.clickable { st.groupKey = g.sKey }) {
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))) {
+        Column(Modifier.combinedClickable(onClick = click, onLongClick = { toggleGroup(selected, g) })) {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                .then(if (isSel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)) else Modifier)) {
                 StackedCover(coversOf(st, g.items), 2 / 3f)
                 CoverTitle("📚 " + g.base)
                 Row(Modifier.align(Alignment.TopStart).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (isSel) CoverBadge("✓", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                     if (g.items.any { it.hasNew() }) CoverBadge("Novo", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                     CoverBadge("${g.items.size}", MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer)
                 }
@@ -323,7 +335,8 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
         }
         return
     }
-    Column(Modifier.clickable { st.groupKey = g.sKey }) {
+    Column(Modifier.then(if (isSel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier)
+        .combinedClickable(onClick = click, onLongClick = { toggleGroup(selected, g) })) {
         Box {
             StackedCover(coversOf(st, g.items), if (k == Kind.VIDEO) 16 / 9f else 0.72f)
             if (g.items.any { it.hasNew() }) NewRibbon(Modifier.align(Alignment.TopStart))
@@ -335,10 +348,13 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
     }
 }
 
-@Composable fun GroupRow(st: AppState, lib: Library, g: Group) {
+@OptIn(ExperimentalFoundationApi::class)
+@Composable fun GroupRow(st: AppState, lib: Library, g: Group, selected: SnapshotStateList<String>? = null) {
     val gi = groupInfo(lib, g)
     val k = g.items.first().kind
-    ListItem(colors = liClear(), modifier = Modifier.clickable { st.groupKey = g.sKey },
+    val isSel = selected != null && g.items.isNotEmpty() && g.items.all { selected.contains(it.pageUrl) }
+    ListItem(colors = if (isSel) ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.primaryContainer) else liClear(),
+        modifier = Modifier.combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggleGroup(selected, g) else st.groupKey = g.sKey }, onLongClick = { toggleGroup(selected, g) }),
         leadingContent = { StackedCover(coversOf(st, g.items), 1f, Modifier.size(64.dp)) },
         headlineContent = { Text("📚 " + g.base, maxLines = 2) },
         supportingContent = { Column {

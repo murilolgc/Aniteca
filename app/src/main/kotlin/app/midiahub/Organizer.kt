@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
     val cats = lib.categories.filter { (it.kind == kind || it.kind == null) && (lib.settings.showAdult || !it.nsfw) }
     val counts = remember(lib.items, kind) {
         val m = HashMap<String, Int>()
-        for (i in lib.items) if (i.kind == kind) for (c in i.categories) m[c] = (m[c] ?: 0) + 1
+        for (i in lib.items) if (i.kind == kind && i.epOf.isEmpty()) for (c in i.categories) m[c] = (m[c] ?: 0) + 1
         m }
     // ordem das categorias: arraste pela alça ☰ (a ordem é a mesma das abas da biblioteca)
     val listState = rememberLazyListState()
@@ -111,7 +111,7 @@ import androidx.compose.ui.unit.dp
 /** Marca quais itens (do tipo) ficam na categoria. Os itens escondidos pelo filtro +18 não mudam. */
 @Composable private fun MembersDialog(st: AppState, lib: Library, c: Category, kind: Kind, onClose: () -> Unit) {
     var q by remember { mutableStateOf("") }
-    var chosen by remember { mutableStateOf(lib.items.filter { it.kind == kind && c.name in it.categories }.map { it.pageUrl }.toSet()) }
+    var chosen by remember { mutableStateOf(lib.items.filter { it.kind == kind && it.epOf.isEmpty() && c.name in it.categories }.map { it.pageUrl }.toSet()) }
     val shown = remember(q, lib.items) {
         val qn = Rel.norm(q).trim()
         lib.items.filter { it.kind == kind && lib.visible(it) && (qn.isEmpty() || Rel.norm(it.title).contains(qn)) }.sortedBy { it.title.lowercase() } }

@@ -74,7 +74,7 @@ import kotlinx.coroutines.launch
     LaunchedEffect(st.goTab) { st.goTab?.let { tab = it; st.goTab = null } }
     var ageAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     // mini IA: grupos por nome e capa. Roda em segundo plano e só de novo quando nome/capa/lista mudam (baixar algo não refaz a conta)
-    val simItems = lib.items
+    val simItems = lib.items.filter { it.epOf.isEmpty() }
     val simKey = remember(simItems) { simItems.fold(7) { h, i -> 31 * h + i.pageUrl.hashCode() + 17 * i.title.hashCode() + i.thumbHash.hashCode() } }
     val clusters by produceState(emptyMap<String, String>(), simKey, lib.settings.groupSimilar) {
         value = if (lib.settings.groupSimilar) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Similar.cluster(simItems) } else emptyMap()
@@ -647,8 +647,7 @@ private fun DrawScope.drawPhoneIcon() {
     val isEpisode = parent != null || parseTitle(item.title).second != null   // um episódio não é uma página de série
     var det by remember { mutableStateOf<PageDetails?>(null) }
     val newFrom = remember(item.pageUrl) { backend.lib.value.items.firstOrNull { it.pageUrl == item.pageUrl }?.takeIf { it.hasNew() }?.baseCount ?: -1 }   // a partir de qual episódio é "Novo" (antes de abrir apagar a fitinha)
-    PlatformBackHandler(true) { onBack() }
-    PlatformBackHandler(full) { full = false }
+    PlatformBackHandler(true) { onBack() }   // voltar (do celular ou do player) sai do vídeo e volta para a página de onde veio
     SetLandscape(full)
     LaunchedEffect(cands) { if (cands.isNotEmpty()) full = true }   // achou o vídeo: já abre em tela cheia
     DisposableEffect(item.pageUrl) { Net.referer = item.pageUrl; onDispose { Net.referer = null } }
@@ -699,6 +698,8 @@ private fun DrawScope.drawPhoneIcon() {
                         return false
                     }
                     suspend fun tryComic(): Boolean {
+                        // obra cujos capítulos se chamam "Issue 1", "Issue 2"...: são capítulos, não as páginas do mangá
+                        if (!isEpisode) { val iss = backend.issueChapters(url); if (iss.size >= 3) { eps = iss; return true } }
                         var pg = backend.resolvePages(url)
                         // poucas páginas: pode ser uma obra com vários capítulos (inclusive atrás de "Ver mais"/"Ver tudo"): junta tudo e mostra como lista de capítulos
                         if (pg.size < 6 && !isEpisode) { val e = backend.chapters(url); if (e.size >= 3) { eps = e; return true } }
@@ -745,7 +746,7 @@ private fun DrawScope.drawPhoneIcon() {
         val detailMode = (seriesMode || comicMode) && !full
         val openEp: (Episode) -> Unit = { e ->
             childLabel = e.title
-            child = lib.items.firstOrNull { it.pageUrl == e.url } ?: Item(e.url, item.sourceUrl, item.title + " · " + e.title, item.thumb, item.kind, item.adult)
+            child = lib.items.firstOrNull { it.pageUrl == e.url } ?: Item(e.url, item.sourceUrl, item.title + " · " + e.title, item.thumb, item.kind, item.adult, epOf = item.pageUrl)
         }
         val reading = pages.isNotEmpty() && cands.isEmpty() && !useWeb && !detailMode   // lendo páginas: o topo (Fechar/Página) sai da frente; o botão voltar do celular volta
         if (!full) {
@@ -781,7 +782,7 @@ private fun DrawScope.drawPhoneIcon() {
                     VideoPlayer(cands[idx.coerceIn(0, cands.size - 1)], if (lastPos >= 0) lastPos else resume?.positionMs ?: 0L,
                         { pos, d -> if (d > 0) dur = d; lastPos = pos; st.saveProgress(item.pageUrl, pos, 0, d, 0, parent?.pageUrl ?: "", label) },
                         Modifier.fillMaxSize(), playRef ?: item.pageUrl, playCookie ?: backend.cookieHeader(item.pageUrl),
-                        title = item.title, full = full, onFull = { full = !full }, onBack = { if (full) full = false else onBack() }) {
+                        title = item.title, full = full, onBack = { onBack() }) {
                         if (idx + 1 < cands.size) idx++ else { err = "Não consegui reproduzir esse vídeo. Abrindo o modo compatível."; useWeb = true; full = false }
                     }
                 }
@@ -969,7 +970,7 @@ private fun fmtSize(b: Long): String = when {
                             DlState.PREPARING -> "Procurando o vídeo…"
                             DlState.READY -> "Pronto$size"
                             DlState.DOWNLOADING -> "Baixando ${(pct * 100).toInt()}%$size"
-                            DlState.PAUSED -> "Pausado" + (if (pct > 0f) " em ${(pct * 100).toInt()}%" else "")
+                            DlState.PAUSED -> "Esperando (incompleto)" + (if (pct > 0f) " · parou em ${(pct * 100).toInt()}%" else "") + " · toque ▶ para continuar"
                         }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (d.state == DlState.DOWNLOADING || (paused && pct > 0f)) LinearProgressIndicator({ pct }, Modifier.fillMaxWidth().padding(top = 3.dp))
                     }

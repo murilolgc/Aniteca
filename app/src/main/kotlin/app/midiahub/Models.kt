@@ -24,7 +24,8 @@ enum class Kind { VIDEO, COMIC, IMAGE }
     val fav: Boolean = false,         // favoritado (coração)
     val dlStatus: String = "",        // só no aparelho: "" | "RUN" (baixando) | "INT" (interrompido: toque para retomar)
     val dlHeight: Int = 0,            // qualidade escolhida no download (para retomar igual)
-    val dlPct: Float = 0f)            // onde o download parou
+    val dlPct: Float = 0f,            // onde o download parou
+    val epOf: String = "")            // episódio/capítulo baixado que fica DENTRO de uma série (link da série): não aparece como item solto na biblioteca
 /** Tag/gênero de um site. [url] é a página da tag no próprio site (lista os itens com essa tag). */
 @Serializable data class Tag(val name: String, val url: String = "")
 /** Item aberto alguma vez (mesmo sem estar na biblioteca), com as tags do site. */
@@ -76,9 +77,33 @@ data class SearchOut(val page: PageResult, val template: String?)
 
 fun Library.isAdult(i: Item) = i.adult || categories.any { it.nsfw && it.name in i.categories }
 /** Converte o campo antigo (uma categoria) para a lista de categorias. */
-fun Library.migrated(): Library = if (items.none { it.category != null }) this
-    else copy(items = items.map { if (it.category == null) it else it.copy(category = null, categories = (it.categories + it.category).distinct()) })
-fun Library.visible(i: Item) = settings.showAdult || !isAdult(i)
+fun Library.migrated(): Library {
+    val a = if (items.none { it.category != null }) this
+        else copy(items = items.map { if (it.category == null) it else it.copy(category = null, categories = (it.categories + it.category).distinct()) })
+    return a.adoptEpisodes()
+}
+/**
+ * Versões antigas criavam um item solto por episódio baixado ("Série · Episódio", com a mesma capa e o mesmo site da série).
+ * Aqui eles passam a ficar dentro da série (epOf): somem da lista da biblioteca, mas o arquivo e o "baixado" continuam valendo.
+ */
+fun Library.adoptEpisodes(): Library {
+    if (items.none { it.epOf.isEmpty() && " · " in it.title }) return this
+    val byTitle = HashMap<String, Item>()
+    for (i in items) if (i.epOf.isEmpty()) byTitle.putIfAbsent(i.title, i)
+    var changed = false
+    val out = items.map { i ->
+        if (i.epOf.isNotEmpty() || " · " !in i.title) return@map i
+        var idx = i.title.indexOf(" · ")
+        while (idx > 0) {
+            val p = byTitle[i.title.substring(0, idx)]
+            if (p != null && p.pageUrl != i.pageUrl && p.kind == i.kind && p.sourceUrl == i.sourceUrl && p.thumb == i.thumb) { changed = true; return@map i.copy(epOf = p.pageUrl) }
+            idx = i.title.indexOf(" · ", idx + 1)
+        }
+        i
+    }
+    return if (changed) copy(items = out) else this
+}
+fun Library.visible(i: Item) = i.epOf.isEmpty() && (settings.showAdult || !isAdult(i))
 fun isDirectImage(u: String) = Regex(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$", RegexOption.IGNORE_CASE).matches(u)
 
 /** Dica do tipo pelo nome do site (animesonlinecc.to = vídeo; mangalivre = quadrinho). Se o nome servir para os dois ou para nenhum, null. */

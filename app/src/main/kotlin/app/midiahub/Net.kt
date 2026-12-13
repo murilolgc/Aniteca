@@ -961,6 +961,28 @@ object Net {
         return all.values.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
     }
 
+    private val issueRx = Regex("(?:^|[^a-z])(?:issues?|edi[cç][aã]o)[\\s._#:/-]*0*\\d+", RegexOption.IGNORE_CASE)
+    /**
+     * Obras cujos capítulos se chamam "Issue 1", "Issue 2"... (ou "Edição N"): a página da obra mostra as capas dos issues, que pareciam páginas para ler.
+     * Se há 3 ou mais links assim, são capítulos: devolve a lista deles (vazio se não for o caso).
+     */
+    fun issueEpisodes(pageUrl: String, cookie: String): List<Episode> {
+        val d = try { html(pageUrl, cookie) } catch (e: Exception) { return emptyList() }
+        val links = d.select("a[href]").filter { a -> val h = a.absUrl("href"); h.isNotBlank() && h.trimEnd('/') != pageUrl.trimEnd('/') && hostOf(h) == hostOf(pageUrl) &&
+            (issueRx.containsMatchIn(a.text()) || issueRx.containsMatchIn(a.selectFirst("img[alt]")?.attr("alt") ?: "") || issueRx.containsMatchIn(h)) }
+        val byUrl = links.groupBy { it.absUrl("href") }
+        if (byUrl.size < 3) return emptyList()
+        val eps = byUrl.map { (h, group) ->
+            // o link da capa pode ser só imagem: o nome vem do texto de qualquer link do mesmo endereço, do alt da imagem ou do fim do endereço
+            val t = group.firstNotNullOfOrNull { a -> (a.text().ifBlank { a.selectFirst("img[alt]")?.attr("alt") ?: "" }).trim().takeIf { it.isNotBlank() } }
+                ?: h.trimEnd('/').substringAfterLast('/').replace('-', ' ').replace('_', ' ')
+            val n = Regex("(\\d+(?:[.,]\\d+)?)").findAll(t).lastOrNull()?.value?.replace(',', '.')?.toDoubleOrNull()
+                ?: Regex("(\\d+)").findAll(h.substringBefore('?')).lastOrNull()?.value?.toDoubleOrNull()
+            Episode(t, h, n)
+        }
+        return eps.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+    }
+
     fun episodesFromHtml(html: String, url: String, loose: Boolean = false): List<Episode> = episodesFrom(Jsoup.parse(html, url), url, loose)
 
     /**
@@ -995,7 +1017,7 @@ object Net {
     private fun episodesFrom(d: Document, pageUrl: String, loose: Boolean = false): List<Episode> {
         val clean = Jsoup.parse(d.outerHtml(), d.location())
         clean.allElements.filter { isJunk(it) }.forEach { try { it.remove() } catch (e: Exception) { } }
-        val epRx = Regex("(?:epis[oó]dio|episode|\\bep\\b|cap[ií]tulo|\\bcap\\b|chapter|\\bch\\b)[\\s._#:-]*0*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
+        val epRx = Regex("(?:epis[oó]dio|episode|\\bep\\b|cap[ií]tulo|\\bcap\\b|chapter|\\bch\\b|\\bissues?\\b|edi[cç][aã]o|\\bvolume)[\\s._#:-]*0*(\\d+(?:[.,]\\d+)?)", RegexOption.IGNORE_CASE)
         val tailRx = Regex("(?:^|[/_-])0*(\\d{1,4})/?$")
         val host = hostOf(pageUrl)
         val cands = clean.select("a[href]").filter { a ->

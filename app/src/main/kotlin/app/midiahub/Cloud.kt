@@ -137,7 +137,7 @@ class Cloud(private val secrets: SecretStore) {
         add(upsert("categories", "user_id,name",
             lib.categories.map { buildJsonObject { put("name", it.name); put("nsfw", it.nsfw) } },
             lib.categories.map { buildJsonObject { put("name", it.name); put("nsfw", it.nsfw) } }, denied))
-        val newItems = lib.items.filter { (rItems[it.pageUrl]?.updated_ms ?: -1) < it.updatedMs || it.pageUrl !in rItems }
+        val newItems = lib.items.filter { it.epOf.isEmpty() && ((rItems[it.pageUrl]?.updated_ms ?: -1) < it.updatedMs || it.pageUrl !in rItems) }
         add(upsert("items", "user_id,page_url",
             newItems.map { buildJsonObject { put("source_base_url", it.sourceUrl); put("title", it.title); put("page_url", it.pageUrl); put("thumb", it.thumb); put("kind", it.kind.name)
                 put("adult", it.adult); put("category", it.categories.firstOrNull()); put("categories", JsonArray(it.categories.map { c -> JsonPrimitive(c) }).toString()); put("updated_ms", it.updatedMs); put("added_ms", it.addedMs)
