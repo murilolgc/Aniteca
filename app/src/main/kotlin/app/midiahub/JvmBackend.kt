@@ -132,6 +132,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun discoverCategories(base: String) = io { Net.discoverCategories(base, cookieFor(base)) }
     override suspend fun resolveVideo(pageUrl: String) = io { Net.resolveVideo(pageUrl, cookieFor(pageUrl)) }
     override suspend fun resolvePages(pageUrl: String) = io { Net.resolvePages(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun thumbLoads(url: String, referer: String): Boolean = io { Thumbs.loads(url, referer) }
+    override suspend fun findCover(item: Item): CoverFound = try { Covers.find(item, dir, cookieFor(item.pageUrl)) } catch (e: Exception) { CoverFound(null, false) }
     override suspend fun chapters(pageUrl: String): List<Episode> {
         val ck = cookieFor(pageUrl)
         val stat = io { runCatching { Net.episodes(pageUrl, ck, loose = true) }.getOrDefault(emptyList()) }
@@ -282,6 +284,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override fun cloudHasRecoveryKey(email: String) = cloud.hasRecoveryKey(email)
     override suspend fun cloudRecoverWithKey(email: String, newPass: String) = cloud.recoverWithKey(email, newPass)
     override suspend fun cloudRecoverSend(email: String) = cloud.recoverSend(email)
+    override suspend fun cloudRpc(name: String, args: String) = cloud.rpc(name, args)
+    override suspend fun cloudSetAvatar(emoji: String, color: Long) = cloud.setAvatar(emoji, color)
     override suspend fun cloudRecoverFromLink(access: String, refresh: String?, newPass: String) = cloud.recoverFromLink(access, refresh, newPass)
     override suspend fun cloudSendIdea(text: String) = cloud.sendIdea(text)
     override suspend fun cloudIdeas() = cloud.ideas()

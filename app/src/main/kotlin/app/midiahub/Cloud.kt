@@ -65,6 +65,15 @@ class Cloud(private val secrets: SecretStore) {
             if (u.first in 200..299) null else friendly(errText(u))
         } catch (e: java.io.IOException) { "Sem conexão com a nuvem." } catch (e: Exception) { "Erro: ${e.message}" }
     }
+    /** Chama uma função do banco (amizades): devolve o código HTTP e o texto da resposta. */
+    suspend fun rpc(name: String, args: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+        try { authed("POST", "/rest/v1/rpc/$name", args) } catch (e: java.io.IOException) { 0 to "Sem conexão com a nuvem." } catch (e: Exception) { 0 to (e.message ?: "erro") }
+    }
+    /** Guarda emoji e cor do ícone no perfil da conta, para os amigos verem. */
+    suspend fun setAvatar(emoji: String, color: Long) { withContext(Dispatchers.IO) {
+        try { authed("PATCH", "/rest/v1/profiles?nick=not.is.null", buildJsonObject { put("avatar_emoji", emoji); put("avatar_color", color) }.toString(), mapOf("Prefer" to "return=minimal")) } catch (e: Exception) { }
+    } }
+
     /** Manda para o e-mail da conta um link que abre o Aniteca (aniteca://reset) para escolher a senha nova. */
     suspend fun recoverSend(mail: String): String? = withContext(Dispatchers.IO) {
         try {
@@ -153,11 +162,11 @@ class Cloud(private val secrets: SecretStore) {
             lib.categories.map { buildJsonObject { put("name", it.name); put("nsfw", it.nsfw) } }, denied))
         val newItems = lib.items.filter { it.epOf.isEmpty() && ((rItems[it.pageUrl]?.updated_ms ?: -1) < it.updatedMs || it.pageUrl !in rItems) }
         add(upsert("items", "user_id,page_url",
-            newItems.map { buildJsonObject { put("source_base_url", it.sourceUrl); put("title", it.title); put("page_url", it.pageUrl); put("thumb", it.thumb); put("kind", it.kind.name)
+            newItems.map { buildJsonObject { put("source_base_url", it.sourceUrl); put("title", it.title); put("page_url", it.pageUrl); put("thumb", it.thumb?.takeUnless { t -> t.startsWith("file:") }); put("kind", it.kind.name)
                 put("adult", it.adult); put("category", it.categories.firstOrNull()); put("categories", JsonArray(it.categories.map { c -> JsonPrimitive(c) }).toString()); put("updated_ms", it.updatedMs); put("added_ms", it.addedMs)
                 put("author", it.author); put("base_count", it.baseCount); put("live_count", it.liveCount)
                 put("tags", tagsJson(it.tags)); put("descr", it.desc); put("fav", it.fav) } },
-            newItems.map { buildJsonObject { put("source_base_url", it.sourceUrl); put("title", it.title); put("page_url", it.pageUrl); put("thumb", it.thumb); put("kind", it.kind.name); put("adult", it.adult) } }, denied))
+            newItems.map { buildJsonObject { put("source_base_url", it.sourceUrl); put("title", it.title); put("page_url", it.pageUrl); put("thumb", it.thumb?.takeUnless { t -> t.startsWith("file:") }); put("kind", it.kind.name); put("adult", it.adult) } }, denied))
         val newProg = lib.progress.filter { (rProg[it.pageUrl]?.updated_ms ?: -1) < it.updatedMs }
         add(upsert("progress", "user_id,page_url",
             newProg.map { buildJsonObject { put("page_url", it.pageUrl); put("position_ms", it.positionMs); put("page_index", it.pageIndex); put("updated_ms", it.updatedMs)

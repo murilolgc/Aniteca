@@ -110,4 +110,152 @@ create policy "apagar" on public.ideas for delete using (lower(auth.jwt() ->> 'e
 grant select, insert, update, delete on public.profiles to authenticated;
 grant select, insert, delete on public.ideas to authenticated;
 
+-- ===================== AMIGOS =====================
+-- Ícone do perfil visível para os amigos (emoji e cor; a foto fica só no aparelho de cada um)
+alter table public.profiles add column if not exists avatar_emoji text not null default '';
+alter table public.profiles add column if not exists avatar_color bigint not null default 0;
+
+create table if not exists public.friend_requests (
+  id uuid primary key default gen_random_uuid(),
+  from_id uuid not null references auth.users(id) on delete cascade,
+  to_id uuid not null references auth.users(id) on delete cascade,
+  status text not null default 'pending',            -- pending | accepted | declined
+  notified_to boolean not null default false,        -- quem recebeu já foi avisado (notificação)
+  notified_from boolean not null default false,      -- quem enviou já foi avisado da resposta
+  seen boolean not null default false,               -- quem enviou já viu a resposta na lista (depois ela some)
+  created_at timestamptz not null default now(),
+  unique (from_id, to_id), check (from_id <> to_id)
+);
+create table if not exists public.friendships (
+  a uuid not null references auth.users(id) on delete cascade,
+  b uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (a, b), check (a < b)
+);
+alter table public.friend_requests enable row level security;
+alter table public.friendships enable row level security;
+-- sem políticas de leitura/escrita direta: tudo passa pelas funções abaixo, que só mostram o que é seu ou de um amigo.
+
+-- Buscar por apelido (começo do nome) ou por e-mail completo. Só devolve id, apelido e ícone (nunca o e-mail).
+create or replace function public.friends_search(q text)
+returns table (user_id uuid, nick text, avatar_emoji text, avatar_color bigint)
+language sql security definer set search_path = public as $$
+  select p.user_id, p.nick, p.avatar_emoji, p.avatar_color from public.profiles p
+  where auth.uid() is not null and p.user_id <> auth.uid() and length(trim(q)) >= 2 and (
+        (position('@' in q) > 0 and lower(p.email) = lower(trim(q)))
+     or (position('@' in q) = 0 and lower(p.nick) like lower(trim(q)) || '%'))
+  order by lower(p.nick) limit 10
+$$;
+
+create or replace function public.friend_request_send(target uuid) returns text
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); r record;
+begin
+  if me is null then return 'login'; end if;
+  if target = me then return 'self'; end if;
+  if not exists (select 1 from public.profiles where user_id = target) then return 'notfound'; end if;
+  if exists (select 1 from public.friendships where a = least(me, target) and b = greatest(me, target)) then return 'friends'; end if;
+  select * into r from public.friend_requests where from_id = target and to_id = me and status = 'pending';
+  if found then   -- a outra pessoa já tinha enviado para você: vira amizade na hora
+    update public.friend_requests set status = 'accepted', notified_to = true where id = r.id;
+    insert into public.friendships (a, b) values (least(me, target), greatest(me, target)) on conflict do nothing;
+    return 'accepted';
+  end if;
+  if exists (select 1 from public.friend_requests where from_id = me and to_id = target and status = 'pending') then return 'pending'; end if;
+  insert into public.friend_requests (from_id, to_id) values (me, target)
+    on conflict (from_id, to_id) do update set status = 'pending', notified_to = false, notified_from = false, seen = false, created_at = now();
+  return 'sent';
+end $$;
+
+create or replace function public.friend_requests_list()
+returns table (id uuid, direction text, other_id uuid, nick text, avatar_emoji text, avatar_color bigint,
+               status text, notified_to boolean, notified_from boolean, seen boolean, created_at timestamptz)
+language sql security definer set search_path = public as $$
+  select r.id, case when r.to_id = auth.uid() then 'in' else 'out' end, o.user_id, o.nick, o.avatar_emoji, o.avatar_color,
+         r.status, r.notified_to, r.notified_from, r.seen, r.created_at
+  from public.friend_requests r
+  join public.profiles o on o.user_id = case when r.to_id = auth.uid() then r.from_id else r.to_id end
+  where (r.to_id = auth.uid() and r.status = 'pending')
+     or (r.from_id = auth.uid() and (r.status = 'pending' or r.seen = false))
+  order by r.created_at desc
+$$;
+
+create or replace function public.friend_request_respond(req uuid, accept boolean) returns text
+language plpgsql security definer set search_path = public as $$
+declare r record;
+begin
+  select * into r from public.friend_requests where id = req and to_id = auth.uid() and status = 'pending';
+  if not found then return 'none'; end if;
+  update public.friend_requests set status = case when accept then 'accepted' else 'declined' end, notified_to = true where id = req;
+  if accept then
+    insert into public.friendships (a, b) values (least(r.from_id, r.to_id), greatest(r.from_id, r.to_id)) on conflict do nothing;
+  end if;
+  return 'ok';
+end $$;
+
+-- what: 'notified_to' (recebeu o aviso) · 'notified_from' (quem enviou foi avisado) · 'seen' (quem enviou viu a resposta: ela some da lista)
+create or replace function public.friend_request_mark(req uuid, what text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if what = 'notified_to' then update public.friend_requests set notified_to = true where id = req and to_id = auth.uid();
+  elsif what = 'notified_from' then update public.friend_requests set notified_from = true where id = req and from_id = auth.uid();
+  elsif what = 'seen' then update public.friend_requests set seen = true, notified_from = true where id = req and from_id = auth.uid();
+  end if;
+end $$;
+
+create or replace function public.friends_list()
+returns table (user_id uuid, nick text, avatar_emoji text, avatar_color bigint)
+language sql security definer set search_path = public as $$
+  select o.user_id, o.nick, o.avatar_emoji, o.avatar_color
+  from public.friendships f
+  join public.profiles o on o.user_id = case when f.a = auth.uid() then f.b else f.a end
+  where f.a = auth.uid() or f.b = auth.uid()
+  order by lower(o.nick)
+$$;
+
+create or replace function public.friend_remove(friend uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.friendships where a = least(auth.uid(), friend) and b = greatest(auth.uid(), friend);
+  delete from public.friend_requests where (from_id = auth.uid() and to_id = friend) or (from_id = friend and to_id = auth.uid());
+end $$;
+
+-- Favoritos de um amigo (só se vocês são amigos)
+create or replace function public.friend_favs(friend uuid)
+returns table (title text, page_url text, thumb text, kind text, adult boolean, source_base_url text, author text)
+language sql security definer set search_path = public as $$
+  select i.title, i.page_url, i.thumb, i.kind, i.adult, i.source_base_url, i.author
+  from public.items i
+  where i.user_id = friend and i.fav = true
+    and exists (select 1 from public.friendships f where f.a = least(auth.uid(), friend) and f.b = greatest(auth.uid(), friend))
+  order by i.updated_ms desc limit 80
+$$;
+
+-- O que os amigos estão assistindo/lendo (últimos 60 dias). friend = null: todos os amigos; senão só aquele.
+create or replace function public.friend_activity(friend uuid default null)
+returns table (friend_id uuid, nick text, avatar_emoji text, avatar_color bigint, title text, page_url text, thumb text,
+               kind text, adult boolean, source_base_url text, label text, updated_ms bigint)
+language sql security definer set search_path = public as $$
+  with fr as (
+    select o.user_id, o.nick, o.avatar_emoji, o.avatar_color
+    from public.friendships f
+    join public.profiles o on o.user_id = case when f.a = auth.uid() then f.b else f.a end
+    where (f.a = auth.uid() or f.b = auth.uid()) and (friend is null or o.user_id = friend)),
+  act as (
+    select p.user_id, case when p.parent <> '' then p.parent else p.page_url end as item_url,
+           max(p.updated_ms) as upd, (array_agg(p.label order by p.updated_ms desc))[1] as label
+    from public.progress p join fr on fr.user_id = p.user_id
+    where p.updated_ms > (extract(epoch from now()) * 1000)::bigint - 5184000000
+    group by p.user_id, case when p.parent <> '' then p.parent else p.page_url end)
+  select fr.user_id, fr.nick, fr.avatar_emoji, fr.avatar_color, i.title, i.page_url, i.thumb, i.kind, i.adult,
+         i.source_base_url, coalesce(a.label, ''), a.upd
+  from act a join fr on fr.user_id = a.user_id
+  join public.items i on i.user_id = a.user_id and i.page_url = a.item_url
+  order by a.upd desc limit 200
+$$;
+
+grant execute on function public.friends_search(text), public.friend_request_send(uuid), public.friend_requests_list(),
+  public.friend_request_respond(uuid, boolean), public.friend_request_mark(uuid, text), public.friends_list(),
+  public.friend_remove(uuid), public.friend_favs(uuid), public.friend_activity(uuid) to authenticated;
+
 notify pgrst, 'reload schema';

@@ -56,6 +56,7 @@ object DownloadCenter {
         @Volatile var run = Run()
         @Volatile var pauseReq = false
         @Volatile var readyAt = 0L
+        @Volatile var dead = false      // cancelado pelo usuário: nada (erro tardio, retomada, reinício do app) pode trazer de volta
     }
 
     private const val SLOTS = 1            // downloads ao mesmo tempo
@@ -194,6 +195,7 @@ object DownloadCenter {
     /** Não deu para preparar/baixar: sai da fila, o botão fica azul (um toque tenta de novo) e o aviso é mostrado. */
     private suspend fun failEntry(e: Entry, msg: String, pct: Float) {
         val url = e.item.pageUrl
+        if (e.dead || synchronized(lock) { e !in entries }) return   // foi cancelado enquanto preparava: continua cancelado
         synchronized(lock) { e.state = DlState.PAUSED; publish() }   // fica na lista de downloads, esperando
         if (pct > 0f) progress[url] = pct else progress.remove(url)
         e.backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "INT", dlPct = pct) else it }) }
@@ -232,7 +234,7 @@ object DownloadCenter {
             val pct = progress[url] ?: 0f
             val fin = path
             val paused = e.pauseReq
-            val byUser = run.cancelled && !paused
+            val byUser = (run.cancelled && !paused) || e.dead
             e.backend.mutate { l -> l.copy(items = l.items.map { i ->
                 if (i.pageUrl != url) i else when {
                     byUser -> i.copy(dlStatus = "", dlPct = 0f)
@@ -335,7 +337,7 @@ object DownloadCenter {
     /** Cancela o download (se estiver na fila ou rodando) e apaga o que já foi baixado dele. */
     fun cancel(backend: Backend, item: Item) {
         val url = item.pageUrl
-        val e = synchronized(lock) { entries.firstOrNull { it.item.pageUrl == url }?.also { entries.remove(it); publish() } }
+        val e = synchronized(lock) { entries.firstOrNull { it.item.pageUrl == url }?.also { it.dead = true; entries.remove(it); publish() } }
         e?.run?.cancelled = true
         progress.remove(url)
         scope.launch {
@@ -347,7 +349,7 @@ object DownloadCenter {
 
     /** Sair da conta: para tudo (a pasta de downloads é apagada logo depois). */
     fun cancelAll() {
-        synchronized(lock) { entries.forEach { it.run.cancelled = true }; entries.clear(); manualOrder = false; publish() }
+        synchronized(lock) { entries.forEach { it.dead = true; it.run.cancelled = true }; entries.clear(); manualOrder = false; publish() }
         progress.clear()
     }
 }

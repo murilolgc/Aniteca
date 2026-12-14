@@ -25,7 +25,9 @@ enum class Kind { VIDEO, COMIC, IMAGE }
     val dlStatus: String = "",        // só no aparelho: "" | "RUN" (baixando) | "INT" (interrompido: toque para retomar)
     val dlHeight: Int = 0,            // qualidade escolhida no download (para retomar igual)
     val dlPct: Float = 0f,            // onde o download parou
-    val epOf: String = "")            // episódio/capítulo baixado que fica DENTRO de uma série (link da série): não aparece como item solto na biblioteca
+    val epOf: String = "",            // episódio/capítulo baixado que fica DENTRO de uma série (link da série): não aparece como item solto na biblioteca
+    val dead: Boolean = false,        // sem capa e o link não responde mais: aparece a etiqueta "Obsoleto" (só no aparelho)
+    val coverTry: Long = 0L)          // quando o app tentou achar a capa pela última vez (não insiste a toda hora)
 /** Tag/gênero de um site. [url] é a página da tag no próprio site (lista os itens com essa tag). */
 @Serializable data class Tag(val name: String, val url: String = "")
 /** Item aberto alguma vez (mesmo sem estar na biblioteca), com as tags do site. */

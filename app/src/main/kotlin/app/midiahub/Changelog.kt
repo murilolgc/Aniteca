@@ -4,6 +4,14 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.18.0",
+        added = listOf("Amizades (Ajustes → Amizades): buscar por apelido ou e-mail, solicitações recebidas e enviadas (relógio amarelo, ✓ verde, ✕ vermelho), aceitar ou recusar, lista de amigos e o perfil de cada um com os favoritos e o botão de adicionar à biblioteca",
+            "Notificações quando chega uma solicitação e quando a sua é aceita ou recusada",
+            "Central: duas abas, \"Para você\" e \"Amizades\" (o que cada amigo está assistindo e lendo)",
+            "Etiqueta \"Obsoleto\" nos itens sem capa cujo link não responde mais"),
+        changed = listOf("Capas: itens sem imagem agora recebem uma capa automaticamente (capa da página, a imagem seguinte à capa nos mangás ou um quadro do primeiro minuto do vídeo nos animes) e ela fica guardada no item",
+            "Downloads: cancelar na lista cancela de vez, até você pedir para baixar de novo"),
+        removed = emptyList()),
     Version("0.17.2",
         added = emptyList(),
         changed = listOf("\"Esqueci a senha\" por e-mail: agora o e-mail traz um link que abre o próprio app para escolher a senha nova (não precisa mais digitar código)"),

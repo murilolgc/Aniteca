@@ -19,6 +19,8 @@ class RecGroup(val source: Source, val reason: String, val hits: List<Hit>)
 private class Pick(val url: String, val title: String, val tags: List<Tag>, val at: Long)
 
 class AppState(val backend: Backend, private val scope: CoroutineScope) {
+    /** Amizades: pedidos, amigos e o que eles estão vendo/lendo. */
+    val fr = FriendsState(backend, scope)
     var alert by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
     var results by mutableStateOf<List<Pair<Source, Hit>>>(emptyList())
@@ -86,7 +88,37 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     private var syncJob: Job? = null
     val lib: Library get() = backend.lib.value
 
+    private var fixingCovers = false
+    /** Itens sem capa (ou com capa que não abre mais): acha uma, guarda no item e, se não há como e o link morreu, marca "Obsoleto". */
+    fun fixCoversSoon(delayMs: Long = 4000) {
+        if (fixingCovers) return
+        fixingCovers = true
+        scope.launch {
+            try {
+                delay(delayMs)
+                val now = System.currentTimeMillis()
+                val retryMs = 3L * 24 * 3600 * 1000
+                val todo = ArrayList<Item>(); var checked = 0
+                for (it in lib.items) {
+                    if (todo.size >= 12 || checked >= 30) break
+                    if (it.epOf.isNotEmpty() || now - it.coverTry <= retryMs) continue
+                    val t = it.thumb
+                    if (t.isNullOrBlank()) { todo += it; continue }
+                    if (it.thumbHash == 0L && t.startsWith("http")) { checked++; if (!backend.thumbLoads(t, it.pageUrl)) todo += it }
+                }
+                for (i in todo) {
+                    val f = withTimeoutOrNull(40_000) { backend.findCover(i) } ?: CoverFound(null, false)
+                    mutate { l -> l.copy(items = l.items.map {
+                        if (it.pageUrl != i.pageUrl) it else it.copy(thumb = f.thumb ?: it.thumb,
+                            thumbHash = if (f.thumb != null) 0L else it.thumbHash, dead = f.thumb == null && f.dead, coverTry = now,
+                            updatedMs = if (f.thumb?.startsWith("http") == true) now else it.updatedMs) }) }
+                }
+            } finally { fixingCovers = false }
+        }
+    }
+
     suspend fun startup() {
+        fixCoversSoon()
         val live = DownloadCenter.running
         backend.mutate { l -> if (l.items.none { it.dlStatus == "RUN" && it.pageUrl !in live }) l
             else l.copy(items = l.items.map { if (it.dlStatus == "RUN" && it.pageUrl !in live) it.copy(dlStatus = "INT") else it }) }
@@ -167,6 +199,16 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             if (err == null) { session = true; guest = false; backend.setGuest(false); nick = backend.cloudLoadNick(); doSync(); toast = "Senha trocada ✓" }
             busy = false
             done(err)
+        }
+    }
+    /** Adiciona à biblioteca algo que um amigo favoritou ou está vendo/lendo. */
+    fun addFriendItem(i: Item, cats: List<String>) {
+        scope.launch {
+            val now = backend.nowMs()
+            backend.mutate { l -> if (l.items.any { it.pageUrl == i.pageUrl }) l else l.copy(items = l.items + i.copy(categories = cats, updatedMs = now, addedMs = now)) }
+            dirty = true; scheduleSync()
+            toast = "Adicionado à biblioteca ✓"
+            if (i.thumb.isNullOrBlank()) fixCoversSoon(1500)
         }
     }
     fun recoverSend(mail: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = backend.cloudRecoverSend(mail.trim()); busy = false; done(e) } }
@@ -528,6 +570,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             var added = false
             backend.mutate { l -> if (l.items.any { it.pageUrl == h.pageUrl }) l else { added = true; l.copy(items = l.items + item) } }
             if (added) {
+                if (h.thumb.isNullOrBlank()) fixCoversSoon(1500)
                 dirty = true; scheduleSync()
                 toast = if (force) "Adicionado à biblioteca ✓" else "Não achei nada parecido na biblioteca: adicionado ✓"
                 checkNew(listOf(item))
@@ -568,7 +611,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     // ---- agrupar semelhantes ----
-    fun setAvatarLook(emoji: String, color: Long) { mutate(sync = false) { it.copy(settings = it.settings.copy(avatarEmoji = emoji, avatarColor = color)) } }
+    fun setAvatarLook(emoji: String, color: Long) { if (session) scope.launch { fr.pushAvatar(emoji, color) }; mutate(sync = false) { it.copy(settings = it.settings.copy(avatarEmoji = emoji, avatarColor = color)) } }
     fun setAvatarVer(ver: Long) { mutate(sync = false) { it.copy(settings = it.settings.copy(avatarVer = ver)) } }
     fun setLibCat(v: String) { if (lib.settings.libraryCat != v) mutate(sync = false) { it.copy(settings = it.settings.copy(libraryCat = v)) } }
     fun rememberQuery(q: String) { val t = q.trim(); if (t.length < 2) return

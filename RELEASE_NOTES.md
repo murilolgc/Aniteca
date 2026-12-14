@@ -1,4 +1,12 @@
-Aniteca 0.17.2
+Aniteca 0.18.0
+
+- Amizades (Ajustes → Amizades): buscar por apelido ou e-mail, solicitações recebidas e enviadas, aceitar ou recusar, lista de amigos e perfil com favoritos e botão de adicionar à biblioteca.
+- Notificações de solicitação recebida, aceita ou recusada.
+- Central com as abas "Para você" e "Amizades".
+- Capas automáticas para itens sem imagem; etiqueta "Obsoleto" quando o link não responde mais.
+- Cancelar um download na lista cancela de vez.
+
+Da 0.17.2:
 
 - "Esqueci a senha" por e-mail: o e-mail traz um link que abre o próprio app para escolher a senha nova (sem digitar código).
 

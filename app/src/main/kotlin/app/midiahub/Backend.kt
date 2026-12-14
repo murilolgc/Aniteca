@@ -57,6 +57,9 @@ interface Backend {
     suspend fun renderedHtml(url: String): String?
     fun cookieHeader(url: String): String
     suspend fun resolvePages(pageUrl: String): List<String>
+    /** Procura uma capa para um item sem imagem (capa da página, imagem do mangá ou quadro do vídeo). */
+    suspend fun findCover(item: Item): CoverFound
+    suspend fun thumbLoads(url: String, referer: String): Boolean
     /** [maxHeight]: 0 = qualidade original; senão a maior versão que não passe dessa altura (p). */
     suspend fun download(item: Item, maxHeight: Int, onProgress: (Float) -> Unit): String
     /**
@@ -101,6 +104,9 @@ interface Backend {
     fun cloudHasRecoveryKey(email: String): Boolean
     suspend fun cloudRecoverWithKey(email: String, newPass: String): String?
     suspend fun cloudRecoverSend(email: String): String?
+    /** Chama uma função de amizades no banco da nuvem. */
+    suspend fun cloudRpc(name: String, args: String): Pair<Int, String>
+    suspend fun cloudSetAvatar(emoji: String, color: Long)
     suspend fun cloudRecoverFromLink(access: String, refresh: String?, newPass: String): String?
     suspend fun cloudSendIdea(text: String): String?
     suspend fun cloudIdeas(): Pair<List<Idea>, String?>

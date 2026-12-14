@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -200,6 +201,8 @@ fun continueList(lib: Library): List<ContinueEntry> {
 @Composable fun CentralScreen(st: AppState, lib: Library, onSearch: () -> Unit) {
     LaunchedEffect(Unit) { st.checkNew(); st.loadFeeds(false) }
     LaunchedEffect(lib.seen.size, lib.sources.size) { st.loadRecs() }
+    var cTab by rememberSaveable { mutableStateOf(0) }   // 0 = Para você · 1 = Amizades
+    LaunchedEffect(cTab) { if (cTab == 1) st.fr.refresh() }
     val cont = remember(lib.progress, lib.items) { continueList(lib) }
     val fresh = lib.items.filter { lib.visible(it) && it.hasNew() }
     val srcs = lib.sources.filter { lib.settings.showAdult || !it.adult }
@@ -215,6 +218,13 @@ fun continueList(lib: Library): List<ContinueEntry> {
                 Avatar(st, lib, 36.dp) { st.showProfile = true }
             }
         }
+        item {
+            TabRow(selectedTabIndex = cTab) {
+                Tab(cTab == 0, { cTab = 0 }, text = { Text("Para você") })
+                Tab(cTab == 1, { cTab = 1 }, text = { Text("Amizades") })
+            }
+        }
+        if (cTab == 1) { friendsFeed(st, lib); return@LazyColumn }
         if (cont.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle("▶ Continuar", "Episódios e mangás da biblioteca que você ainda não terminou")

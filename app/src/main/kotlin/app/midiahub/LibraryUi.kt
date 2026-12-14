@@ -232,6 +232,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
                 if (isSel) CoverBadge("✓", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                 if (i.hasNew()) CoverBadge("Novo", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
                 if (i.localPath != null) CoverBadge("Baixado", MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary)
+                if (i.dead) CoverBadge("Obsoleto", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)
             }
             if (lib.settings.showAdult && lib.isAdult(i)) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)) { NsfwTag() }
         }
@@ -260,6 +261,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
             Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title,
                 Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
             if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart))
+            if (i.dead) Box(Modifier.align(Alignment.BottomStart).padding(4.dp)) { CoverBadge("Obsoleto", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) }
         }
         Text(i.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)
         if (i.author.isNotBlank()) AuthorLine(i.author, copy, style = MaterialTheme.typography.labelSmall)
@@ -290,6 +292,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
             headlineContent = { Text(i.title, maxLines = 2) },
             supportingContent = { Column {
                 if (i.hasNew()) NewRibbon()
+                if (i.dead) CoverBadge("Obsoleto", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)
                 if (i.author.isNotBlank()) AuthorLine(i.author, copy)
                 if (lib.settings.showAdult && lib.isAdult(i)) NsfwTag()
                 Text((if (i.localPath != null) "Baixado" else "Só online") + " · " + i.categories.joinToString().ifBlank { "Sem categoria" }); StatusLine(status) } })

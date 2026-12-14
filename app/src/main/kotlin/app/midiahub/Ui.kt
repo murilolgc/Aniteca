@@ -81,6 +81,14 @@ import kotlinx.coroutines.launch
     }
     LaunchedEffect(st.toast) { if (st.toast != null) { delay(3500); st.toast = null } }
     LaunchedEffect(Unit) { st.startup() }
+    val appCtx = LocalContext.current
+    LaunchedEffect(st.session) {
+        if (st.session) {
+            FriendsAlarm.schedule(appCtx)
+            st.fr.pushAvatar(lib.settings.avatarEmoji, lib.settings.avatarColor)
+            while (true) { st.fr.refresh(appCtx); delay(30_000) }   // aberto: confere a cada 30 s (fechado, um alarme confere a cada ~15 min)
+        } else FriendsAlarm.cancel(appCtx)
+    }
     LaunchedEffect(lib.settings.guardStrict) { NsfwGuard.strict = lib.settings.guardStrict }
     LaunchedEffect(lib.settings.pageEnhance) { Enhance.level = lib.settings.pageEnhance }
     LaunchedEffect(lib.settings.showAdult) { val v = st.viewing; if (v != null && !lib.settings.showAdult && lib.isAdult(v)) st.viewing = null }
@@ -104,6 +112,7 @@ import kotlinx.coroutines.launch
                     }
                 }
                 if (st.showProfile) ProfileScreen(st, lib) { st.showProfile = false }
+                if (st.fr.view != null) FriendProfileScreen(st, lib)
                 st.loginSource?.let { ls -> SiteLoginScreen(st, ls) { st.loginSource = null } }
                 st.groupKey?.let { gk -> GroupScreen(st, lib, gk, clusters) }
                 st.viewing?.let { v -> key(v.pageUrl) { MediaScreen(st, v, null, "") { st.viewing = null } } }
@@ -409,6 +418,8 @@ private fun DrawScope.drawPhoneIcon() {
             else item { SettingRow("💡", "Pedidos", "enviar ideia ao admin") { sec = "requests" } }
             item { SettingRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
             item { SettingRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
+            item { val n = st.fr.requests.count { it.direction == "in" && it.status == "pending" }
+                SettingRow("👥", "Amizades", "buscar, pedidos e amigos" + (if (n > 0) " · $n pedido(s) novo(s)" else "")) { sec = "friends" } }
             item { HorizontalDivider() }
             item { SettingRow("🏷", "Categorias", "organizar por anime e mangá") { sec = "categories" } }
             item { SettingRow("⬇", "Downloads", DownloadCenter.queueView.let { q -> if (q.isEmpty()) "nenhum na fila" else "${q.size} na fila · ${q.count { it.state == DlState.DOWNLOADING }} baixando" }) { sec = "downloads" } }
@@ -432,6 +443,7 @@ private fun DrawScope.drawPhoneIcon() {
         "adult" -> Column { BackRow { sec = null }; AdultSection(st, lib, onAskAge) }
         "security" -> Column { BackRow { sec = null }; SecuritySection(st) }
         "avatar" -> Column { BackRow { sec = null }; AvatarSection(st, lib) }
+        "friends" -> Column(Modifier.fillMaxSize()) { BackRow { sec = null }; Box(Modifier.weight(1f)) { FriendsSection(st, lib) } }
         "requests" -> Column { BackRow { sec = null }; RequestsSection(st) }
         "ideas" -> Column { BackRow { sec = null }; IdeasInboxSection(st) }
         else -> Column { BackRow { sec = null }; VersionsSection(st) }

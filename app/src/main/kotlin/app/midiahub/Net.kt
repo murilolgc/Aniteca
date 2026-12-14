@@ -892,6 +892,17 @@ object Net {
     fun pagesFromHtml(html: String, url: String): List<String> =
         pagesFrom(Jsoup.parse(html, url), url).also { l -> l.forEach { noteRef(it, url) } }
 
+    /** Capa da página (og:image, pôster do vídeo, imagem de capa) que realmente abre; null se não achar. */
+    fun pageCover(pageUrl: String, cookie: String): String? {
+        val d = try { html(pageUrl, cookie) } catch (e: Exception) { return null }
+        val metas = d.select("meta[property=og:image], meta[property=og:image:secure_url], meta[name=twitter:image], link[rel=image_src]").map { it.attr("content").ifBlank { it.absUrl("href") } }
+        val posters = d.select("video[poster]").map { it.absUrl("poster") }
+        val covers = d.select(".cover img, .poster img, .thumb img, img[class*=cover], img[class*=poster]").map { imgUrl(it) }
+        return (metas + posters + covers).map { it.trim() }.filter { it.startsWith("http") && !badImg.containsMatchIn(it) }.distinct()
+            .firstOrNull { Thumbs.loads(it, pageUrl) }?.also { noteRef(it, pageUrl) }
+    }
+    fun noteImageRef(imgUrl: String, ref: String) = noteRef(imgUrl, ref)
+
     /** Melhor imagem de uma página (link "original", imagem grande, og:image). */
     private fun bestImage(d: Document, pageUrl: String): String? {
         val host = hostOf(pageUrl)
