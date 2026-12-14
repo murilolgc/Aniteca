@@ -108,6 +108,7 @@ import kotlinx.coroutines.launch
                 st.groupKey?.let { gk -> GroupScreen(st, lib, gk, clusters) }
                 st.viewing?.let { v -> key(v.pageUrl) { MediaScreen(st, v, null, "") { st.viewing = null } } }
             }
+            if (!AppLock.locked) ResetLinks.pending?.let { ResetPasswordDialog(st, it) }
             st.alert?.let { AlertDialog({ st.alert = null }, confirmButton = { TextButton({ st.alert = null }) { Text("OK") } },
                 title = { Text("Aviso") }, text = { Text(it) }) }
             ageAction?.let { act -> AlertDialog({ ageAction = null }, title = { Text("Confirmar idade") }, text = { Text("Você confirma que tem 18 anos ou mais?") },
@@ -132,7 +133,7 @@ import kotlinx.coroutines.launch
                     dismissButton = { if (!exact) TextButton({ st.dupPrompt = null }) { Text("Não adicionar") } })
             }
             if (st.logoutStage == 1) AlertDialog({ st.logoutStage = 0 }, title = { Text("Sair da conta?") },
-                text = { Text("As fontes, a biblioteca e os downloads somem deste aparelho. Tudo fica salvo na nuvem e volta quando você entrar de novo.") },
+                text = { Text("As fontes, a biblioteca e os downloads somem deste aparelho. Tudo fica salvo na nuvem e volta quando você entrar de novo.\n\nSó fica guardada, protegida pelo cofre do celular, a chave que deixa você trocar a senha com a digital (\"Esqueci a senha\").") },
                 confirmButton = { TextButton({ st.logoutStage = 0; st.confirmLogout(false) }) { Text("Sair") } },
                 dismissButton = { TextButton({ st.logoutStage = 0 }) { Text("Cancelar") } })
             if (st.logoutStage == 2) AlertDialog({ st.logoutStage = 0 }, title = { Text("Não consegui salvar na nuvem") },
@@ -143,24 +144,38 @@ import kotlinx.coroutines.launch
     }
 }
 
-/** Página de entrada: aparece ao abrir o app sem conta. */
+/** Página de entrada: aparece ao abrir o app sem conta. Criar conta pede a senha duas vezes; "Esqueci a senha" troca a senha com a digital (ou código por e-mail). */
 @Composable fun LoginGate(st: AppState) {
-    var mail by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }
+    var mail by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }; var confirm by remember { mutableStateOf("") }
+    var signup by remember { mutableStateOf(false) }
+    var forgot by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Image(painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(170.dp))
         Text("Aniteca", style = MaterialTheme.typography.headlineLarge)
-        Text("Entre na sua conta para guardar suas fontes e sua biblioteca na nuvem e tê-las em qualquer aparelho.", Modifier.padding(vertical = 12.dp))
+        Text(if (signup) "Crie sua conta para guardar suas fontes e sua biblioteca na nuvem e tê-las em qualquer aparelho."
+            else "Entre na sua conta para guardar suas fontes e sua biblioteca na nuvem e tê-las em qualquer aparelho.", Modifier.padding(vertical = 12.dp))
         OutlinedTextField(mail, { mail = it }, Modifier.fillMaxWidth(), label = { Text("E-mail") }, singleLine = true)
-        OutlinedTextField(pass, { pass = it }, Modifier.fillMaxWidth(), label = { Text("Senha (mín. 6)") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+        PasswordField(pass, { pass = it }, if (signup) "Senha (mín. 6)" else "Senha")
+        if (signup) PasswordField(confirm, { confirm = it }, "Confirmar a senha", isError = confirm.isNotEmpty() && pass != confirm)
         Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ st.authenticate(mail, pass, false) { msg = it ?: "" } }, enabled = !st.busy) { Text("Entrar") }
-            OutlinedButton({ st.authenticate(mail, pass, true) { msg = it ?: "" } }, enabled = !st.busy) { Text("Criar conta") }
+            if (!signup) {
+                Button({ st.authenticate(mail, pass, false) { msg = it ?: "" } }, enabled = !st.busy) { Text("Entrar") }
+                OutlinedButton({ signup = true; msg = "" }, enabled = !st.busy) { Text("Criar conta") }
+            } else {
+                Button({
+                    val prob = passwordProblem(pass, confirm)
+                    if (prob != null) msg = prob else st.authenticate(mail, pass, true) { msg = it ?: "" }
+                }, enabled = !st.busy) { Text("Criar conta") }
+                OutlinedButton({ signup = false; confirm = ""; msg = "" }, enabled = !st.busy) { Text("Já tenho conta") }
+            }
         }
+        if (!signup) TextButton({ forgot = true }) { Text("Esqueci a senha") }
         if (st.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
         if (msg.isNotBlank()) Text(msg, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error)
         TextButton({ st.continueAsGuest() }) { Text("Continuar sem conta (só neste aparelho)") }
     }
+    if (forgot) ForgotPasswordDialog(st, mail) { forgot = false }
 }
 
 /** Tela de bloqueio por biometria. */
@@ -249,7 +264,7 @@ import kotlinx.coroutines.launch
         text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (logged) Text("Já existe uma conta conectada nesse site.")
             OutlinedTextField(user, { user = it }, label = { Text("Usuário ou e-mail") }, singleLine = true)
-            OutlinedTextField(pass, { pass = it }, label = { Text("Senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+            PasswordField(pass, { pass = it }, "Senha")
             OutlinedTextField(cookie, { cookie = it }, label = { Text("Ou cole o cookie (opcional)") }, singleLine = true)
             if (st.backend.hasCreds(s.baseUrl)) TextButton({ st.relogin(s); onClose() }) { Text("Entrar de novo com a conta salva") }
             if (logged) TextButton({ st.logout(s); onClose() }) { Text("Sair da conta") }
@@ -480,6 +495,9 @@ private fun DrawScope.drawPhoneIcon() {
         } else {
             item { Text("Sem conta: tudo fica só neste aparelho.") }
             item { Button({ st.showGate() }) { Text("Entrar ou criar conta") } }
+            item { var forgot by remember { mutableStateOf(false) }
+                TextButton({ forgot = true }) { Text("Esqueci a senha") }
+                if (forgot) ForgotPasswordDialog(st, "") { forgot = false } }
         }
     }
 }
@@ -507,11 +525,11 @@ private fun DrawScope.drawPhoneIcon() {
             HorizontalDivider()
             Text("Alterar a senha da conta", style = MaterialTheme.typography.titleMedium)
             var p1 by remember { mutableStateOf("") }; var p2 by remember { mutableStateOf("") }; var pm by remember { mutableStateOf("") }
-            OutlinedTextField(p1, { p1 = it }, Modifier.fillMaxWidth(), label = { Text("Nova senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
-            OutlinedTextField(p2, { p2 = it }, Modifier.fillMaxWidth(), label = { Text("Repita a nova senha") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+            PasswordField(p1, { p1 = it }, "Nova senha (mín. 6)")
+            PasswordField(p2, { p2 = it }, "Confirmar a nova senha", isError = p2.isNotEmpty() && p1 != p2)
             Button({
-                if (p1.length < 6) pm = "A senha precisa ter pelo menos 6 caracteres."
-                else if (p1 != p2) pm = "As senhas não são iguais."
+                val prob = passwordProblem(p1, p2)
+                if (prob != null) pm = prob
                 else if (act == null || !AppLock.available(act)) pm = "Para trocar a senha é preciso confirmar com biometria (ou bloqueio de tela): cadastre uma no celular."
                 else AppLock.prompt(act, "Confirme para alterar a senha", {
                     st.changePassword(p1) { e -> pm = e ?: "Senha alterada ✓"; if (e == null) { p1 = ""; p2 = "" } }

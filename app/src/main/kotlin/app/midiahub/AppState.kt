@@ -149,6 +149,27 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         }
     }
     fun setNick(n: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = backend.cloudSetNick(n); if (e == null) nick = backend.nick(); busy = false; done(e) } }
+    /** "Esqueci a senha" pela digital: define a senha nova com a chave guardada neste aparelho e já entra na conta. */
+    fun recoverPassword(mail: String, newPass: String, done: (String?) -> Unit) {
+        scope.launch {
+            busy = true
+            val err = backend.cloudRecoverWithKey(mail.trim(), newPass)
+            if (err == null) { session = true; guest = false; backend.setGuest(false); nick = backend.cloudLoadNick(); doSync() }
+            busy = false
+            done(err)
+        }
+    }
+    /** "Esqueci a senha" pelo link do e-mail: o link abriu o app; aqui escolhe a senha nova e entra na conta. */
+    fun finishRecovery(link: ResetLink, newPass: String, done: (String?) -> Unit) {
+        scope.launch {
+            busy = true
+            val err = backend.cloudRecoverFromLink(link.access ?: "", link.refresh, newPass)
+            if (err == null) { session = true; guest = false; backend.setGuest(false); nick = backend.cloudLoadNick(); doSync(); toast = "Senha trocada ✓" }
+            busy = false
+            done(err)
+        }
+    }
+    fun recoverSend(mail: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = backend.cloudRecoverSend(mail.trim()); busy = false; done(e) } }
     fun changePassword(p: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = backend.cloudChangePassword(p); busy = false; done(e) } }
     fun sendIdea(text: String, done: (String?) -> Unit) { scope.launch { busy = true; val e = backend.cloudSendIdea(text); busy = false; done(e) } }
     fun loadIdeas() { scope.launch { ideasMsg = "Carregando…"; val (l, e) = backend.cloudIdeas(); ideas = l; ideasMsg = e ?: (if (l.isEmpty()) "Nenhuma ideia recebida ainda." else "") } }

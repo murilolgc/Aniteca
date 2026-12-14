@@ -1,4 +1,18 @@
-Aniteca 0.16.9
+Aniteca 0.17.2
+
+- "Esqueci a senha" por e-mail: o e-mail traz um link que abre o próprio app para escolher a senha nova (sem digitar código).
+
+Da 0.17.1:
+
+- Copiar SQL da nuvem: traz no começo o aviso do passo do e-mail com código ("Esqueci a senha").
+
+Da 0.17.0:
+
+- "Esqueci a senha" na tela de entrada e nos Ajustes: com o e-mail da conta, o celular confirma com a digital (ou o bloqueio de tela) e libera a troca; em um celular novo, o app manda um código por e-mail.
+- Botão de olho nos campos de senha para mostrar ou ocultar.
+- Criar conta e trocar a senha pedem a senha duas vezes.
+
+Da 0.16.9:
 
 - Atualização: depois de instalar, o app reabre sozinho (liberando "Exibir sobre outros apps" uma vez); sem isso, reabre pela notificação.
 - Downloads incompletos ficam na lista de downloads, esperando, para continuar de onde pararam.

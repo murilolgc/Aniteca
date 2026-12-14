@@ -3,6 +3,10 @@
 -- IMPORTANTE: o Supabase não libera mais tabelas novas para a API sozinho. Sem os GRANT no fim deste arquivo,
 -- o app recebe "HTTP 403: permission denied for table ...". As linhas de segurança (RLS) continuam valendo:
 -- cada pessoa só enxerga e altera as próprias linhas.
+-- ESQUECI A SENHA (por e-mail): faça este passo UMA vez no PAINEL do Supabase (não é SQL, este arquivo não muda por causa dele):
+--   Authentication > URL Configuration > em "Redirect URLs" clique em Add URL, escreva   aniteca://reset   e clique em Save.
+-- Sem isso o link do e-mail não abre o app. (Não precisa mexer em Email Templates nem em SMTP.)
+-- (Em um celular que já entrou na conta, a troca de senha com a digital funciona sem esse passo.)
 create table if not exists public.sources (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,

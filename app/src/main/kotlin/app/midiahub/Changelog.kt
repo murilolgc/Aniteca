@@ -4,6 +4,19 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.17.2",
+        added = emptyList(),
+        changed = listOf("\"Esqueci a senha\" por e-mail: agora o e-mail traz um link que abre o próprio app para escolher a senha nova (não precisa mais digitar código)"),
+        removed = emptyList()),
+    Version("0.17.1",
+        added = emptyList(),
+        changed = listOf("Copiar SQL da nuvem: agora traz, no começo, o aviso do passo do e-mail com código (\"Esqueci a senha\")"),
+        removed = emptyList()),
+    Version("0.17.0",
+        added = listOf("\"Esqueci a senha\" na tela de entrada e nos Ajustes: com o e-mail da conta, este celular confirma com a digital (ou o bloqueio de tela) e libera a troca da senha; em um celular novo, o app manda um código por e-mail",
+            "Botão de olho nos campos de senha para mostrar ou ocultar o que foi digitado"),
+        changed = listOf("Criar conta e trocar a senha agora pedem a senha duas vezes (senha e confirmação)"),
+        removed = emptyList()),
     Version("0.16.9",
         added = emptyList(),
         changed = listOf("Atualização: depois de instalar, o app reabre sozinho (liberando \"Exibir sobre outros apps\" uma vez); sem isso, reabre pela notificação",

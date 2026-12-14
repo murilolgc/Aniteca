@@ -97,6 +97,11 @@ interface Backend {
     /** Busca o apelido salvo na conta (e guarda no aparelho). */
     suspend fun cloudLoadNick(): String?
     suspend fun cloudChangePassword(newPass: String): String?
+    /** "Esqueci a senha": este aparelho já entrou nessa conta (então a digital libera a troca sem e-mail)? */
+    fun cloudHasRecoveryKey(email: String): Boolean
+    suspend fun cloudRecoverWithKey(email: String, newPass: String): String?
+    suspend fun cloudRecoverSend(email: String): String?
+    suspend fun cloudRecoverFromLink(access: String, refresh: String?, newPass: String): String?
     suspend fun cloudSendIdea(text: String): String?
     suspend fun cloudIdeas(): Pair<List<Idea>, String?>
     suspend fun cloudDeleteIdea(id: String): String?

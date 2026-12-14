@@ -114,7 +114,14 @@ class MainActivity : FragmentActivity() {
         }
         val backend = (application as MidiaApp).backend
         AppLock.locked = backend.biometricEnabled()   // ao abrir, pede biometria (se ativada)
+        ResetLinks.handle(intent?.data)   // aberto pelo link do e-mail "Esqueci a senha"
         setContent { App(backend) }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        ResetLinks.handle(intent.data)
     }
 
     override fun onStart() {

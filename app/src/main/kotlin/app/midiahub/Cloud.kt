@@ -42,34 +42,48 @@ class Cloud(private val secrets: SecretStore) {
         val rt = refreshTok ?: return false
         val r = raw("POST", "/auth/v1/token?grant_type=refresh_token", buildJsonObject { put("refresh_token", rt) }.toString(), null)
         if (r.first != 200) return false
-        store(json.parseToJsonElement(r.second).jsonObject); return true
+        store(json.parseToJsonElement(r.second).jsonObject); keepRecoveryKey(); return true
     }
-    private fun authed(method: String, path: String, body: String? = null, extra: Map<String, String> = emptyMap()): Pair<Int, String> {
-        var r = raw(method, path, body, access, extra)
-        if (r.first == 401) {
-            if (!refresh()) throw SessionExpired()
-            r = raw(method, path, body, access, extra)
-        }
-        return r
+
+    // ---------- "Esqueci a senha" ----------
+    private fun norm(m: String) = m.trim().lowercase()
+    private fun vaultKey(m: String) = "rec|" + norm(m)
+    /** Guarda, no cofre criptografado deste aparelho, a chave de recuperação da conta atual (acompanha a renovação do login). Só é usada depois da digital. */
+    private fun keepRecoveryKey() { val m = email ?: return; refreshTok?.let { secrets.put(vaultKey(m), it) } }
+    /** Este aparelho já entrou nessa conta e guardou a chave de recuperação? */
+    fun hasRecoveryKey(mail: String): Boolean = secrets.get(vaultKey(mail)) != null
+
+    /** Troca a senha usando a chave deste aparelho (o app já pediu a digital). Se der certo, a conta já fica conectada. */
+    suspend fun recoverWithKey(mail: String, newPass: String): String? = withContext(Dispatchers.IO) {
+        if (newPass.length < 6) return@withContext "A senha precisa ter pelo menos 6 caracteres."
+        val rt = secrets.get(vaultKey(mail)) ?: return@withContext "Este celular não tem a chave dessa conta. Use o código por e-mail."
+        try {
+            val r = raw("POST", "/auth/v1/token?grant_type=refresh_token", buildJsonObject { put("refresh_token", rt) }.toString(), null)
+            if (r.first != 200) { secrets.put(vaultKey(mail), null); return@withContext "A chave guardada neste celular venceu. Use o código por e-mail." }
+            store(json.parseToJsonElement(r.second).jsonObject); email = mail.trim(); keepRecoveryKey()
+            val u = authed("PUT", "/auth/v1/user", buildJsonObject { put("password", newPass) }.toString())
+            if (u.first in 200..299) null else friendly(errText(u))
+        } catch (e: java.io.IOException) { "Sem conexão com a nuvem." } catch (e: Exception) { "Erro: ${e.message}" }
     }
-    /** Mensagem do servidor, sem rodeios: "HTTP 400: coluna X não existe". */
-    private fun errText(r: Pair<Int, String>): String {
-        val m = try {
-            val o = json.parseToJsonElement(r.second).jsonObject
-            listOf("message", "msg", "error_description", "error").firstNotNullOfOrNull { o[it]?.jsonPrimitive?.contentOrNull }
-        } catch (e: Exception) { null }
-        return "HTTP ${r.first}" + (m?.let { ": $it" } ?: "")
+    /** Manda para o e-mail da conta um link que abre o Aniteca (aniteca://reset) para escolher a senha nova. */
+    suspend fun recoverSend(mail: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val r = raw("POST", "/auth/v1/recover?redirect_to=" + URLEncoder.encode("aniteca://reset", "UTF-8"), buildJsonObject { put("email", mail.trim()) }.toString(), null)
+            if (r.first in 200..299) null else friendly(errText(r))
+        } catch (e: java.io.IOException) { "Sem conexão com a nuvem." } catch (e: Exception) { "Erro: ${e.message}" }
     }
-    /** 403 com "permission denied for table": falta liberar a tabela no Supabase (não é problema de login nem de linha). */
-    private fun isDenied(r: Pair<Int, String>) = (r.first == 403 || r.first == 401) && r.second.contains("permission denied for", true)
-    private val FIX_DENIED = "Abra o Supabase > SQL Editor, cole o supabase_completo.sql inteiro e clique em Run (ele libera o acesso das tabelas). Depois toque em Sincronizar agora."
-    private fun friendly(m: String): String = when {
-        m.contains("Invalid login", true) -> "E-mail ou senha incorretos."
-        m.contains("not confirmed", true) -> "Confirme o e-mail antes de entrar (veja sua caixa de entrada)."
-        m.contains("already registered", true) -> "Esse e-mail já tem conta. Toque em Entrar."
-        m.contains("rate limit", true) -> "Muitas tentativas. Espere um pouco e tente de novo."
-        m.contains("at least", true) && m.contains("character", true) -> "A senha precisa ter pelo menos 6 caracteres."
-        else -> m
+    /** O link do e-mail abriu o app com um login temporário: usa esse login para trocar a senha e deixa a conta conectada. */
+    suspend fun recoverFromLink(at: String, rt: String?, newPass: String): String? = withContext(Dispatchers.IO) {
+        if (newPass.length < 6) return@withContext "A senha precisa ter pelo menos 6 caracteres."
+        if (at.isBlank()) return@withContext "O link não trouxe o acesso. Peça outro em \"Esqueci a senha\"."
+        try {
+            access = at; if (rt != null) refreshTok = rt
+            val me = authed("GET", "/auth/v1/user")
+            if (me.first !in 200..299) { access = null; refreshTok = null; return@withContext "O link venceu ou já foi usado. Peça outro em \"Esqueci a senha\"." }
+            json.parseToJsonElement(me.second).jsonObject["email"]?.jsonPrimitive?.contentOrNull?.let { email = it }
+            val u = authed("PUT", "/auth/v1/user", buildJsonObject { put("password", newPass) }.toString())
+            if (u.first in 200..299) { keepRecoveryKey(); null } else friendly(errText(u))
+        } catch (e: java.io.IOException) { "Sem conexão com a nuvem." } catch (e: Exception) { "Erro: ${e.message}" }
     }
 
     /** Retorna mensagem de erro ou null se deu certo. */
@@ -78,7 +92,7 @@ class Cloud(private val secrets: SecretStore) {
             val path = if (signUp) "/auth/v1/signup" else "/auth/v1/token?grant_type=password"
             val r = raw("POST", path, buildJsonObject { put("email", mail); put("password", pass) }.toString(), null)
             val j = json.parseToJsonElement(r.second).jsonObject
-            if (j["access_token"] != null) { store(j); email = mail; null }
+            if (j["access_token"] != null) { store(j); email = mail; keepRecoveryKey(); null }
             else if (signUp && r.first in 200..299) "Conta criada. Confirme o e-mail (se o Supabase pedir) e depois toque em Entrar."
             else friendly(listOf("msg", "error_description", "message").firstNotNullOfOrNull { j[it]?.jsonPrimitive?.contentOrNull } ?: "Falha ao entrar (${r.first}).")
         } catch (e: java.io.IOException) { "Sem conexão com a nuvem. Verifique a internet e tente de novo." }
