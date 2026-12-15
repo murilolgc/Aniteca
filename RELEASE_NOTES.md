@@ -1,4 +1,21 @@
-Aniteca 0.18.0
+Aniteca 0.19.3
+
+- Busca dentro de uma fonte: o texto da barra e o tipo (Anime/Mangá) ficam guardados, então trocar de aba e voltar não tira você da tela da fonte; lá dentro a barra busca só naquela fonte até você tocar em Voltar.
+- Downloads: as capas e miniaturas voltaram; sem capa do site, o app usa um quadro do vídeo baixado.
+
+Da 0.19.2:
+
+- Melhorias internas.
+
+Da 0.19.0:
+
+- Busca dentro de uma fonte (como no Aniyomi): ao abrir os resultados de um link, a barra de pesquisa busca só nele e você continua naquela tela até tocar em Voltar. Ao voltar, a busca geral de antes reaparece.
+
+Da 0.18.2:
+
+- Versão nova, mais leve: o pacote do app ficou menor e a compilação foi ajustada.
+
+Da 0.18.0:
 
 - Amizades (Ajustes → Amizades): buscar por apelido ou e-mail, solicitações recebidas e enviadas, aceitar ou recusar, lista de amigos e perfil com favoritos e botão de adicionar à biblioteca.
 - Notificações de solicitação recebida, aceita ou recusada.

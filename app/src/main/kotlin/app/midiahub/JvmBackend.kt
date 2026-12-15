@@ -267,10 +267,33 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         val key = sha(item.pageUrl)
         File(dir, "media").listFiles { f -> f.name.startsWith(key) }?.forEach { it.deleteRecursively() }
     } }
-    override fun deleteLocal(path: String) { File(path).deleteRecursively() }
+    override fun deleteLocal(path: String) { File(path).deleteRecursively(); File(File(dir, "covers"), sha(path) + ".jpg").delete() }
     override fun localExists(path: String) = File(path).exists()
     override fun localPages(path: String): List<Any> = File(path).let { if (it.isDirectory) it.listFiles()!!.sortedBy { f -> f.name } else listOf(it) }
-    override fun firstLocalImage(path: String): Any? = File(path).let { if (it.isDirectory) it.listFiles()?.minByOrNull { f -> f.name } else it }
+    private val imgExt = setOf("jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "heic")
+    private fun isImg(f: File) = f.isFile && f.extension.lowercase() in imgExt
+    /** Só devolve imagem de verdade: vídeo (.mp4/.ts/.webm) e outros arquivos não servem de capa (antes a capa ficava em branco). */
+    override fun firstLocalImage(path: String): Any? = try {
+        File(path).let { f ->
+            if (f.isDirectory) f.walkTopDown().maxDepth(3).filter { isImg(it) }.minByOrNull { it.absolutePath }
+            else f.takeIf { isImg(it) }
+        }
+    } catch (e: Exception) { null }
+    /** Um quadro do vídeo baixado (aos ~3 s), salvo em /covers para não refazer a conta. */
+    override fun videoFrame(path: String): Any? = try {
+        val v = File(path)
+        if (!v.isFile || isImg(v)) null else {
+            val out = File(File(dir, "covers").apply { mkdirs() }, sha(path) + ".jpg")
+            if (out.exists() && out.length() > 500) out else {
+                val r = android.media.MediaMetadataRetriever()
+                try {
+                    r.setDataSource(v.absolutePath)
+                    val bmp = r.getFrameAtTime(3_000_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: r.getFrameAtTime(0L)
+                    if (bmp == null) null else { out.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 82, it) }; out }
+                } finally { try { r.release() } catch (e: Exception) { } }
+            }
+        }
+    } catch (e: Throwable) { null }
 
     // ---- nuvem ----
     override fun loggedIn() = cloud.loggedIn()

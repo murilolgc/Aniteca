@@ -17,7 +17,10 @@ import java.util.concurrent.TimeUnit
 object Net {
     const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36"
     val http: OkHttpClient = OkHttpClient.Builder().followRedirects(true)
-        .addInterceptor { chain -> AdBlock.check(chain.request().url.host); chain.proceed(chain.request()) }   // bloqueador de anúncios: vale para busca, páginas, miniaturas e downloads
+        .addInterceptor { chain ->       // bloqueador de anúncios: vale para busca, páginas, miniaturas e downloads
+            val h = chain.request().url.host; AdBlock.check(h)
+            chain.proceed(chain.request())
+        }
         .connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
     /** Para baixar arquivos grandes: aguenta servidores lentos (60 s sem receber nada antes de desistir) e refaz conexões que caem. */
     val dlHttp: OkHttpClient = http.newBuilder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(90, TimeUnit.SECONDS).retryOnConnectionFailure(true).build()

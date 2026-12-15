@@ -321,7 +321,7 @@ import kotlinx.coroutines.launch
             val status = libStatus(lib, i)
             ListItem(colors = liClear(), modifier = Modifier.clickable { if (selMode) { chosen = if (i.pageUrl in chosen) chosen - i.pageUrl else chosen + i.pageUrl } else { st.viewing = i } },
                 leadingContent = { if (selMode) Checkbox(i.pageUrl in chosen, { chosen = if (it) chosen + i.pageUrl else chosen - i.pageUrl })
-                    else Box { Thumb(i.thumb, null, Modifier.size(width = 84.dp, height = 56.dp).clip(RoundedCornerShape(8.dp))); if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart)) } },
+                    else Box { ItemCover(st, i, null, Modifier.size(width = 84.dp, height = 56.dp).clip(RoundedCornerShape(8.dp))); if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart)) } },
                 headlineContent = { Text((if (status?.done == true) "✓ " else "") + i.title, maxLines = 2) },
                 supportingContent = { Column { Text(if (i.localPath != null) "Baixado" else "Só online"); StatusLine(status) } },
                 trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {

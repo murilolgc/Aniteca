@@ -52,12 +52,12 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable fun SearchTab(st: AppState, lib: Library) {
-    var q by remember { mutableStateOf("") }; var kind by remember { mutableStateOf(Kind.VIDEO) }   // Anime, Mangá ou Imagem: só as fontes desse tipo entram na busca
+    var q by st::searchQ; var kind by st::searchKind   // Anime ou Mangá: só as fontes desse tipo entram na busca (guardados no AppState: não se perdem ao trocar de aba)
     var showCats by remember { mutableStateOf(false) }; var catSrc by remember { mutableStateOf<String?>(null) }
     var pinnedOnly by remember { mutableStateOf(true) }      // 📌 Fixado = só as fontes favoritas (se não houver nenhuma, vale como "Todas")
     var onlyResults by remember { mutableStateOf(false) }    // "Há resultados" = esconde as fontes que não devolveram nada
     val kindScroll = rememberScrollState(); val srcScroll = rememberScrollState(); val typeScroll = rememberScrollState()
-    var tagMode by remember { mutableStateOf(false) }   // pesquisar só pela TAG (gênero)
+    var tagMode by st::searchTagMode   // pesquisar só pela TAG (gênero)
     var showFilters by remember { mutableStateOf(false) }
     val vis = lib.sources.filter { lib.settings.showAdult || !it.adult }
     val pool = vis.filter { it.has(kind) }
@@ -79,11 +79,14 @@ import kotlin.math.roundToInt
         rowSrcs.map { s -> s to (g[s.baseUrl]?.map { it.second } ?: emptyList()) }.filter { !onlyResults || it.second.isNotEmpty() } }
     val focus = LocalFocusManager.current
     val expanded = st.expanded
-    PlatformBackHandler(expanded != null) { st.expanded = null }
+    PlatformBackHandler(expanded != null) { st.closeExpanded() }
     val rowsState = rememberLazyListState(st.rowsPos.first, st.rowsPos.second)
     DisposableEffect(Unit) { onDispose { st.rowsPos = rowsState.firstVisibleItemIndex to rowsState.firstVisibleItemScrollOffset } }
     val gridState = rememberLazyGridState(); val listState = rememberLazyListState()
-    val go = { if (q.isNotBlank()) { focus.clearFocus(); st.rememberQuery(q); if (tagMode) st.searchTag(q.trim(), effective, kind) else st.search(q, kind, effective) } }
+    val go = { if (q.isNotBlank()) { focus.clearFocus(); st.rememberQuery(q)
+        val ex = st.expanded   // dentro de uma fonte aberta: a pesquisa vale só para ela e você continua na tela dela
+        if (ex != null) st.searchInSource(ex, q.trim(), kind, tagMode)
+        else if (tagMode) st.searchTag(q.trim(), effective, kind) else st.search(q, kind, effective) } }
     // só a barra de pesquisa fica fixa; o resto recolhe ao descer depois da primeira linha e volta ao subir
     val density = LocalDensity.current
     var pinnedPx by remember { mutableStateOf(0f) }; var collPx by remember { mutableStateOf(0f) }
@@ -102,7 +105,10 @@ import kotlin.math.roundToInt
     } }
     var lastLabel by remember { mutableStateOf(st.resultsLabel) }   // só volta ao topo numa busca nova (não ao voltar de outra aba)
     LaunchedEffect(st.resultsLabel) { if (lastLabel != st.resultsLabel) { rowsState.scrollToItem(0); lastLabel = st.resultsLabel }; hidden = false }
-    LaunchedEffect(expanded) { gridState.scrollToItem(0); listState.scrollToItem(0); hidden = false }
+    LaunchedEffect(expanded) {
+        gridState.scrollToItem(0); listState.scrollToItem(0); hidden = false
+        lib.sources.firstOrNull { it.baseUrl == expanded }?.let { s -> if (!s.has(kind)) kind = s.kindList.first() }   // a fonte aberta sempre aparece, mesmo que o tipo escolhido fosse outro
+    }
     val xs = if (expanded != null) shown.filter { it.first.baseUrl == expanded } else emptyList()
     // tela ampliada de uma fonte: continua carregando as páginas só dela enquanto você desce
     LaunchedEffect(expanded, grid, xs.size, st.moreTick) {
@@ -150,7 +156,7 @@ import kotlin.math.roundToInt
             if (expanded != null) {
                 val src = lib.sources.firstOrNull { it.baseUrl == expanded }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ st.expanded = null }) { Text("← Voltar") }
+                    TextButton({ st.closeExpanded() }) { Text("← Voltar") }
                     Column(Modifier.weight(1f)) {
                         Text(src?.name ?: "", maxLines = 1, style = MaterialTheme.typography.titleMedium)
                         Text("${xs.size} resultado(s)" + (if (st.loadingMore) " · carregando mais…" else ""), style = MaterialTheme.typography.labelSmall)
@@ -167,14 +173,14 @@ import kotlin.math.roundToInt
         }
         // barra de pesquisa: sempre no topo
         Column(Modifier.onSizeChanged { pinnedPx = it.height.toFloat() }.background(MaterialTheme.colorScheme.background)) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(typeScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (expanded == null) Row(Modifier.fillMaxWidth().horizontalScroll(typeScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(Kind.VIDEO, Kind.COMIC).forEach { k ->
-                    Chip(kind == k, kindLabel(k)) { if (kind != k) { kind = k; st.expanded = null; if (q.isNotBlank()) go() } }
+                    Chip(kind == k, kindLabel(k)) { if (kind != k) { kind = k; st.closeExpanded(); if (q.isNotBlank()) go() } }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AutoCompleteField(q, { q = it }, if (tagMode) emptyList() else suggPool, Modifier.weight(1f),
-                    label = { Text(if (tagMode) "Tag (ex.: Ação)" else "Nome, autor ou categoria") }, onSearch = { go() })
+                    label = { Text(if (expanded != null) "Buscar só em " + (lib.sources.firstOrNull { it.baseUrl == expanded }?.name ?: "esta fonte") else if (tagMode) "Tag (ex.: Ação)" else "Nome, autor ou categoria") }, onSearch = { go() })
                 IconButton({ showFilters = true }) { BadgedBox(badge = { if (filtersOn) Badge() }) { Text("☰", style = MaterialTheme.typography.titleLarge) } }
                 Button({ go() }, Modifier.padding(start = 2.dp), enabled = !st.busy) { Text("🔎") }
             }

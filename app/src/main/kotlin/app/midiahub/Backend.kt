@@ -82,7 +82,8 @@ interface Backend {
     fun deleteLocal(path: String)
     fun localExists(path: String): Boolean
     fun localPages(path: String): List<Any>
-    fun firstLocalImage(path: String): Any?
+    fun firstLocalImage(path: String): Any?      // primeira IMAGEM de verdade do download (null se for um vídeo ou não houver imagem)
+    fun videoFrame(path: String): Any? = null    // quadro do vídeo baixado, guardado como imagem (para itens sem capa)
     fun setCookie(baseUrl: String, cookie: String)
     fun hasCookie(baseUrl: String): Boolean
     fun hasCreds(baseUrl: String): Boolean

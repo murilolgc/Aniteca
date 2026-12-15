@@ -4,6 +4,23 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.19.3",
+        added = emptyList(),
+        changed = listOf("Busca dentro de uma fonte: o texto da barra e o tipo (Anime/Mangá) agora ficam guardados, então trocar de aba e voltar não tira você da tela da fonte nem esvazia a lista; dentro da fonte, o Anime/Mangá some para a busca ficar só nela até você tocar em Voltar",
+            "Downloads: as capas e miniaturas voltaram (vídeo baixado não era imagem e deixava a capa em branco); sem capa do site, o app usa um quadro do vídeo baixado"),
+        removed = emptyList()),
+    Version("0.19.2",
+        added = emptyList(),
+        changed = listOf("Melhorias internas"),
+        removed = emptyList()),
+    Version("0.19.0",
+        added = listOf("Busca dentro de uma fonte (como no Aniyomi): ao abrir os resultados de um link, a barra de pesquisa passa a buscar só nele e você continua naquela tela até tocar em Voltar; ao voltar, a busca geral de antes reaparece"),
+        changed = emptyList(),
+        removed = emptyList()),
+    Version("0.18.2",
+        added = emptyList(),
+        changed = listOf("Versão nova, mais leve: o pacote do app ficou menor e a compilação foi ajustada"),
+        removed = emptyList()),
     Version("0.18.0",
         added = listOf("Amizades (Ajustes → Amizades): buscar por apelido ou e-mail, solicitações recebidas e enviadas (relógio amarelo, ✓ verde, ✕ vermelho), aceitar ou recusar, lista de amigos e o perfil de cada um com os favoritos e o botão de adicionar à biblioteca",
             "Notificações quando chega uma solicitação e quando a sua é aceita ou recusada",

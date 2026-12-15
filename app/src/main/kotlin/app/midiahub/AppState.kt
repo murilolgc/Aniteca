@@ -72,6 +72,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     var dupPrompt by mutableStateOf<DupPrompt?>(null)
     var kindFilter by mutableStateOf<Kind?>(null)              // tipo escolhido na busca (usado para continuar carregando páginas)
     var moreTick by mutableStateOf(0)
+    var searchQ by mutableStateOf("")                          // texto da barra de pesquisa (guardado aqui para não sumir ao trocar de aba)
+    var searchKind by mutableStateOf(Kind.VIDEO)               // Anime ou Mangá escolhido na busca
+    var searchTagMode by mutableStateOf(false)                 // pesquisar só pela tag
     var expanded by mutableStateOf<String?>(null)              // fonte aberta em tela cheia na busca (baseUrl); null = linhas de todas as fontes
     val rowPos = HashMap<String, Pair<Int, Int>>()             // onde cada roleta (linha de fonte) parou
     var rowsPos by mutableStateOf(0 to 0)                      // onde a lista de linhas parou
@@ -81,7 +84,28 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     var analysisMsg by mutableStateOf("")
     private var checking = false
     private var analyzing = false
-    private fun resetRows() { expanded = null; rowPos.clear(); rowsPos = 0 to 0 }
+    private fun resetRows(keep: String? = null) { expanded = keep; rowPos.clear(); rowsPos = 0 to 0; if (keep == null) snap = null }
+
+    // ---- busca DENTRO de uma fonte aberta (como no Aniyomi): fica na tela da fonte até você sair; ao sair, a busca geral volta como estava ----
+    private class Snap(val results: List<Pair<Source, Hit>>, val cursors: Map<String, String>, val label: String, val searched: List<Source>, val done: Set<String>,
+                       val query: String?, val info: String, val strict: Boolean, val cats: List<Pair<Source, SiteCat>>, val pages: Int, val taxHits: Set<String>)
+    private var snap: Snap? = null
+    /** Pesquisa só na fonte [base] (a que está aberta) e continua na tela dela. */
+    fun searchInSource(base: String, q: String, kind: Kind?, tag: Boolean) {
+        if (snap == null) snap = Snap(results, cursors.toMap(), resultsLabel, searchedSources, doneSources, curQuery, searchInfo, strictMode, catMatches, pagesLoaded, taxHits.toSet())
+        if (tag) searchTag(q, setOf(base), kind, keep = base) else search(q, kind, setOf(base), keep = base)
+    }
+    /** Sai da tela da fonte (botão Voltar). Se dentro dela houve uma busca própria, devolve a busca geral de antes. */
+    fun closeExpanded() {
+        val s = snap; snap = null
+        if (s != null) {
+            searchJob?.cancel(); moreJob?.cancel(); loadingMore = false; busy = false
+            cursors.clear(); cursors.putAll(s.cursors); taxHits.clear(); taxHits.addAll(s.taxHits)
+            results = s.results; resultsLabel = s.label; searchedSources = s.searched; doneSources = s.done; curQuery = s.query
+            searchInfo = s.info; strictMode = s.strict; catMatches = s.cats; pagesLoaded = s.pages
+        }
+        expanded = null
+    }
     private val authorOn get() = lib.settings.searchAuthor
     private var dirty = false                                  // há alterações ainda não enviadas
     private var pagesLoaded = 0
@@ -254,7 +278,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun addSource(name: String, rawUrl: String, kind: Kind?, adult: Boolean, cookie: String, user: String = "", pass: String = "", extra: List<Kind> = emptyList()) {
         scope.launch {
             busy = true
-            val url = rawUrl.trim().let { if (it.startsWith("http")) it else "https://$it" }
+            val url = rawUrl.trim().let { t -> if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "https://" + t }
             val hasQ = "{q}" in url
             val scheme = url.substringBefore("://"); val host = url.substringAfter("://").substringBefore("/")
             val base = if (hasQ) "$scheme://$host" else url
@@ -281,7 +305,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     fun editSource(old: Source, name: String, rawUrl: String, kind: Kind?, adult: Boolean) {
         scope.launch {
             busy = true
-            val url = rawUrl.trim().let { if (it.startsWith("http")) it else "https://$it" }
+            val url = rawUrl.trim().let { t -> if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "https://" + t }
             val changed = url != old.baseUrl
             val an = if (kind == null) (try { backend.analyze(url) } catch (e: Exception) { Analysis(null, false) }) else Analysis(null, false)
             val kk: Kind = (kind ?: an.kind ?: old.kind).noImage()
@@ -384,9 +408,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         return out
     }
 
-    fun search(q: String, kind: Kind?, only: Set<String> = emptySet()) {   // only vazio = todas as fontes (do tipo escolhido)
+    fun search(q: String, kind: Kind?, only: Set<String> = emptySet(), keep: String? = null) {   // only vazio = todas as fontes (do tipo escolhido)
         startSearch {
-            busy = true; results = emptyList(); cursors.clear(); taxHits.clear(); taxOpened.clear(); curQuery = q; pagesLoaded = 0; searchInfo = ""; strictMode = lib.settings.filterByName; resetRows()
+            busy = true; results = emptyList(); cursors.clear(); taxHits.clear(); taxOpened.clear(); curQuery = q; pagesLoaded = 0; searchInfo = ""; strictMode = lib.settings.filterByName; resetRows(keep)
             val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.has(kind)) && (only.isEmpty() || it.baseUrl in only) }
             searchedSources = pool
             catMatches = pool.flatMap { s -> s.cats.filter { it.name.contains(q, true) }.map { s to it } }
@@ -463,6 +487,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             resultsLabel = "📂 ${from.title} — ${s.name}"
             results = vetted(backend.guard(p.hits, s.baseUrl), s.baseUrl, true).map { s to it }
             p.next?.let { cursors[s.baseUrl] = it }
+            searchKind = s.kindList.first(); searchQ = ""; searchTagMode = false
             expanded = s.baseUrl; goTab = 2; busy = false
         }
     }
@@ -982,9 +1007,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     /** Pesquisa só por TAG: acha, em cada fonte, a tag com esse nome (as do menu do site e as que o app já viu nos itens) e lista o que tem nela. */
-    fun searchTag(q: String, only: Set<String>, kind: Kind? = null) {
+    fun searchTag(q: String, only: Set<String>, kind: Kind? = null, keep: String? = null) {
         startSearch {
-            busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); searchInfo = ""; resetRows()
+            busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); searchInfo = ""; resetRows(keep)
             resultsLabel = "🏷 Tag \"$q\""
             val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.has(kind)) && (only.isEmpty() || it.baseUrl in only) }
             searchedSources = pool

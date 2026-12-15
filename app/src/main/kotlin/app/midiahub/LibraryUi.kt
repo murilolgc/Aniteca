@@ -202,6 +202,22 @@ fun doneEntry(st: AppState, i: Item, status: Status?): Pair<String, () -> Unit> 
     }
 }
 
+/**
+ * Capa de um item da biblioteca. Ordem: imagem baixada (mangá, offline) → capa do site → quadro do vídeo baixado.
+ * Vídeo baixado NÃO é imagem: antes ele era passado como se fosse a capa e o espaço ficava em branco. Se a capa do site
+ * não abrir (sem internet, link morto), cai para o quadro do vídeo baixado.
+ */
+@Composable fun ItemCover(st: AppState, i: Item, desc: String?, modifier: Modifier = Modifier) {
+    val local = remember(i.localPath) { i.localPath?.let { st.backend.firstLocalImage(it) } }
+    val thumb = i.thumb?.takeIf { it.isNotBlank() }
+    var failed by remember(thumb, local) { mutableStateOf(false) }
+    val frame by produceState<Any?>(null, i.localPath, local == null && (thumb == null || failed)) {
+        value = if (local == null && (thumb == null || failed)) i.localPath?.let { p -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { st.backend.videoFrame(p) } } else null
+    }
+    val model: Any? = local ?: (if (failed) frame else thumb ?: frame)
+    AsyncImage(model, desc, modifier.background(Color(0xFF1E1E22)), contentScale = ContentScale.Crop, onError = { if (model === thumb) failed = true })
+}
+
 private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3).map { i -> i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb }
 
 /** Bloco grande da biblioteca: imagem em destaque, toque para abrir. */
@@ -226,7 +242,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
         Box(Modifier.fillMaxWidth().aspectRatio(2 / 3f).clip(RoundedCornerShape(6.dp))
             .then(if (isSel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)) else Modifier)
             .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() else st.viewing = i }, onLongClick = { toggle() })) {
-            Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title, Modifier.fillMaxSize())
+            ItemCover(st, i, i.title, Modifier.fillMaxSize())
             CoverTitle(i.title)
             Row(Modifier.align(Alignment.TopStart).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (isSel) CoverBadge("✓", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.onPrimary)
@@ -258,7 +274,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
     Column(Modifier.then(if (isSel) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp)) else Modifier)
         .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() else st.viewing = i }, onLongClick = { toggle() })) {
         Box {
-            Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, i.title,
+            ItemCover(st, i, i.title,
                 Modifier.fillMaxWidth().aspectRatio(if (i.kind == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
             if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart))
             if (i.dead) Box(Modifier.align(Alignment.BottomStart).padding(4.dp)) { CoverBadge("Obsoleto", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) }
@@ -288,7 +304,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
     Column(Modifier.then(if (isSel) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
         .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() }, onLongClick = { toggle() })) {
         ListItem(colors = liClear(), 
-            leadingContent = { Thumb(i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
+            leadingContent = { ItemCover(st, i, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
             headlineContent = { Text(i.title, maxLines = 2) },
             supportingContent = { Column {
                 if (i.hasNew()) NewRibbon()
