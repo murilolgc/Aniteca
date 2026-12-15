@@ -1,4 +1,8 @@
-Aniteca 0.18.0
+Aniteca 0.18.1
+
+- Versão nova, mais leve: o pacote do app ficou menor e a compilação foi ajustada.
+
+Da 0.18.0:
 
 - Amizades (Ajustes → Amizades): buscar por apelido ou e-mail, solicitações recebidas e enviadas, aceitar ou recusar, lista de amigos e perfil com favoritos e botão de adicionar à biblioteca.
 - Notificações de solicitação recebida, aceita ou recusada.

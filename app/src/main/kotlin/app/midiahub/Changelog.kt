@@ -4,6 +4,10 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.18.1",
+        added = emptyList(),
+        changed = listOf("Versão nova, mais leve: o pacote do app ficou menor e a compilação foi ajustada"),
+        removed = emptyList()),
     Version("0.18.0",
         added = listOf("Amizades (Ajustes → Amizades): buscar por apelido ou e-mail, solicitações recebidas e enviadas (relógio amarelo, ✓ verde, ✕ vermelho), aceitar ou recusar, lista de amigos e o perfil de cada um com os favoritos e o botão de adicionar à biblioteca",
             "Notificações quando chega uma solicitação e quando a sua é aceita ou recusada",

@@ -35,6 +35,42 @@ class Cloud(private val secrets: SecretStore) {
         b.method(method, body?.toRequestBody("application/json".toMediaType()))
         Net.http.newCall(b.build()).execute().use { return it.code to (it.body?.string() ?: "") }
     }
+    // ---------- chamadas com login e tradução de erros ----------
+    private val FIX_DENIED = "Abra o Supabase > SQL Editor, cole o supabase_completo.sql inteiro e clique em Run (ele libera as permissões)."
+
+    /** Chamada com o login atual. Se o servidor disser que o login venceu (401), renova uma vez e repete; se não der, lança SessionExpired. */
+    private fun authed(method: String, path: String, body: String? = null, extra: Map<String, String> = emptyMap()): Pair<Int, String> {
+        val t = access ?: throw SessionExpired()
+        var r = raw(method, path, body, t, extra)
+        if (r.first == 401) {
+            if (!refresh()) throw SessionExpired()
+            r = raw(method, path, body, access ?: throw SessionExpired(), extra)
+            if (r.first == 401) throw SessionExpired()
+        }
+        return r
+    }
+    /** Texto curto do erro: "HTTP 403: mensagem do servidor". */
+    private fun errText(r: Pair<Int, String>): String {
+        val msg = try {
+            val j = json.parseToJsonElement(r.second).jsonObject
+            listOf("message", "msg", "error_description", "error", "hint").firstNotNullOfOrNull { k -> j[k]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } }
+        } catch (e: Exception) { null }
+        return "HTTP ${r.first}: " + (msg ?: r.second.take(160).ifBlank { "sem resposta" })
+    }
+    /** 403 / "permission denied": a tabela existe, mas faltam os GRANT do supabase_completo.sql. */
+    private fun isDenied(r: Pair<Int, String>): Boolean =
+        r.first == 403 || r.second.contains("permission denied", true) || r.second.contains("42501")
+    /** Troca mensagens comuns do Supabase por texto em português. */
+    private fun friendly(m: String): String = when {
+        m.contains("Invalid login credentials", true) -> "E-mail ou senha incorretos."
+        m.contains("already registered", true) -> "Esse e-mail já tem conta. Toque em Entrar."
+        m.contains("Email not confirmed", true) -> "Confirme o e-mail (veja a caixa de entrada) e tente de novo."
+        m.contains("rate limit", true) || m.contains("security purposes", true) -> "Muitas tentativas. Espere um pouco e tente de novo."
+        m.contains("should be different", true) -> "A senha nova precisa ser diferente da atual."
+        m.contains("at least", true) && m.contains("characters", true) -> "A senha precisa ter pelo menos 6 caracteres."
+        else -> m
+    }
+
     private fun store(j: JsonObject) {
         access = j["access_token"]?.jsonPrimitive?.contentOrNull; refreshTok = j["refresh_token"]?.jsonPrimitive?.contentOrNull
     }
@@ -87,7 +123,7 @@ class Cloud(private val secrets: SecretStore) {
         if (at.isBlank()) return@withContext "O link não trouxe o acesso. Peça outro em \"Esqueci a senha\"."
         try {
             access = at; if (rt != null) refreshTok = rt
-            val me = authed("GET", "/auth/v1/user")
+            val me = raw("GET", "/auth/v1/user", null, at)
             if (me.first !in 200..299) { access = null; refreshTok = null; return@withContext "O link venceu ou já foi usado. Peça outro em \"Esqueci a senha\"." }
             json.parseToJsonElement(me.second).jsonObject["email"]?.jsonPrimitive?.contentOrNull?.let { email = it }
             val u = authed("PUT", "/auth/v1/user", buildJsonObject { put("password", newPass) }.toString())
