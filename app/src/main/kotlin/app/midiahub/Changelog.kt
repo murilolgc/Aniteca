@@ -4,7 +4,7 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
-    Version("0.18.1",
+    Version("0.18.2",
         added = emptyList(),
         changed = listOf("Versão nova, mais leve: o pacote do app ficou menor e a compilação foi ajustada"),
         removed = emptyList()),

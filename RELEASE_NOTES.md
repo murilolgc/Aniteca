@@ -1,4 +1,4 @@
-Aniteca 0.18.1
+Aniteca 0.18.2
 
 - Versão nova, mais leve: o pacote do app ficou menor e a compilação foi ajustada.
 
