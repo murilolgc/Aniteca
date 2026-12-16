@@ -4,6 +4,14 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.19.5",
+        added = emptyList(),
+        changed = listOf("Correções internas"),
+        removed = emptyList()),
+    Version("0.19.4",
+        added = emptyList(),
+        changed = listOf("Correções internas"),
+        removed = emptyList()),
     Version("0.19.3",
         added = emptyList(),
         changed = listOf("Busca dentro de uma fonte: o texto da barra e o tipo (Anime/Mangá) agora ficam guardados, então trocar de aba e voltar não tira você da tela da fonte nem esvazia a lista; dentro da fonte, o Anime/Mangá some para a busca ficar só nela até você tocar em Voltar",

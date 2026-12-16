@@ -1,5 +1,12 @@
-Aniteca 0.19.3
+Aniteca 0.19.5
 
+- Correções internas.
+
+Da 0.19.4:
+
+- Correções internas.
+
+Da 0.19.3:
 - Busca dentro de uma fonte: o texto da barra e o tipo (Anime/Mangá) ficam guardados, então trocar de aba e voltar não tira você da tela da fonte; lá dentro a barra busca só naquela fonte até você tocar em Voltar.
 - Downloads: as capas e miniaturas voltaram; sem capa do site, o app usa um quadro do vídeo baixado.
 
