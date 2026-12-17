@@ -739,6 +739,13 @@ private fun DrawScope.drawPhoneIcon() {
                             val p2 = Net.pagesFromHtml(html, url)
                             if (p2.size >= 3) pg = p2 else if (!isEpisode) { val e2 = Net.episodesFromHtml(html, url); if (e2.size >= 3) eps = e2 }
                         }
+                        if (eps.isEmpty() && !isEpisode && pg.isNotEmpty() && pg.size < 3) {
+                            // só 1–2 imagens numa obra: costuma ser a CAPA (o app mostrava a capa como se fosse a página, baixa demais para ler).
+                            // Se a página tem capítulos, mostra a lista deles para entrar no mangá de verdade.
+                            val coverLike = pg.all { Net.sameImage(it, item.thumb) }
+                            val ch = backend.chapters(url)
+                            if (ch.size >= 2 || (ch.isNotEmpty() && coverLike)) { eps = ch; return true }
+                        }
                         if (eps.isNotEmpty()) return true
                         pages = pg
                         return pg.size >= 3 || (pg.isNotEmpty() && item.kind == Kind.COMIC)

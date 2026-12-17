@@ -177,6 +177,26 @@ private val DETECT_JS = """
     }
     if(bi)out.player={x:bi.left+bi.width/2,y:bi.top+bi.height/2};
   }
+  /* proteção do "primeiro clique": uma camada invisível (transparente, sem texto) por cima do player que engole o 1º toque */
+  function invis(e){
+    var cs=getComputedStyle(e);
+    if(parseFloat(cs.opacity)<0.05)return true;
+    var bg=cs.backgroundColor||'';
+    var clear=(bg==='transparent'||/^rgba\(.*,\s*0(\.0+)?\)$/.test(bg))&&(!cs.backgroundImage||cs.backgroundImage==='none');
+    var has=((e.innerText||'').trim().length>0)||!!e.querySelector('img,svg,video,iframe,canvas,button,input');
+    return clear&&!has;
+  }
+  function trapAt(x,y){
+    var t=document.elementFromPoint(x,y);
+    if(!t||t.tagName==='BODY'||t.tagName==='HTML'||t.tagName==='VIDEO'||t.tagName==='IFRAME'||t.tagName==='CANVAS')return null;
+    if(t.closest&&t.closest('video,iframe'))return null;
+    var r=t.getBoundingClientRect();
+    if(r.width<W*0.25||r.height<H*0.1)return null;
+    return invis(t)?t:null;
+  }
+  var tpt=out.player?{x:out.player.x,y:out.player.y}:{x:W/2,y:H/2};
+  var trap=trapAt(tpt.x,tpt.y);
+  if(trap){window.__anitTrap=trap;out.trap=tpt;}
   if(!out.player){
     var pb=document.querySelector('.jw-icon-display,.vjs-big-play-button,.plyr__control--overlaid,[class*=play-btn],[class*=play_button],[aria-label*=lay]');
     if(pb&&vis(pb)){var r3=pb.getBoundingClientRect();out.player={x:r3.left+r3.width/2,y:r3.top+r3.height/2};}
@@ -184,6 +204,9 @@ private val DETECT_JS = """
   return JSON.stringify(out);
 })()
 """
+
+/** Depois de tocar na camada invisível: ela deixa de pegar toques (o próximo toque cai no player). */
+private const val HIDE_TRAP_JS = "(function(){var e=window.__anitTrap;if(e){e.style.setProperty('pointer-events','none','important');e.style.setProperty('display','none','important');}window.__anitTrap=null;return 1;})()"
 
 private fun tap(wv: WebView, x: Float, y: Float) {
     val t = SystemClock.uptimeMillis()
@@ -223,8 +246,8 @@ fun WebPage(url: String, cookie: String, modifier: Modifier = Modifier, auto: Bo
     LaunchedEffect(auto, url) {
         if (!auto) return@LaunchedEffect
         delay(1500)
-        var overlayTaps = 0; var playerTaps = 0
-        repeat(36) {
+        var overlayTaps = 0; var playerTaps = 0; var trapTaps = 0
+        repeat(40) {
             val wv = holder[0] ?: return@LaunchedEffect
             if (found.isNotEmpty()) { status = ""; return@LaunchedEffect }
             val o = try { JSONObject(WebSearch.dec(WebSearch.eval(wv, DETECT_JS))) } catch (e: Exception) { null }
@@ -234,12 +257,18 @@ fun WebPage(url: String, cookie: String, modifier: Modifier = Modifier, auto: Bo
                 if (vsrc.startsWith("http")) {
                     found.add(Sniffed(vsrc, url, CookieManager.getInstance().getCookie(vsrc) ?: "")); return@LaunchedEffect
                 }
+                val trap = o.optJSONObject("trap")
                 if (o.optBoolean("overlay")) {
                     status = "Fechando pop-up…"
-                    if (overlayTaps < 2) { tap(wv, wv.width / 2f, wv.height / 2f); overlayTaps++ }
+                    if (overlayTaps < 6) { tap(wv, wv.width / 2f, wv.height / 2f); overlayTaps++ }
+                } else if (trap != null && trapTaps < 8) {
+                    // proteção invisível do "primeiro clique": toca nela (toque de verdade) e a tira da frente do player
+                    status = "Liberando o player…"
+                    tap(wv, (trap.getDouble("x") * k).toFloat(), (trap.getDouble("y") * k).toFloat()); trapTaps++
+                    delay(350); WebSearch.eval(wv, HIDE_TRAP_JS)
                 } else {
                     val p = o.optJSONObject("player")
-                    if (p != null && playerTaps < 3) { status = "Abrindo o vídeo…"; tap(wv, (p.getDouble("x") * k).toFloat(), (p.getDouble("y") * k).toFloat()); playerTaps++ }
+                    if (p != null && playerTaps < 10) { status = "Abrindo o vídeo…"; tap(wv, (p.getDouble("x") * k).toFloat(), (p.getDouble("y") * k).toFloat()); playerTaps++ }
                     else if (p == null) status = "Procurando o vídeo na página…"
                 }
             }
@@ -405,7 +434,7 @@ if(document.body)document.body.style.setProperty('overflow','auto','important');
             }
             wv.loadUrl(url)
             delay(2000)
-            var overlayTaps = 0; var playerTaps = 0; var round = 0
+            var overlayTaps = 0; var playerTaps = 0; var trapTaps = 0; var round = 0
             val t0 = SystemClock.uptimeMillis()
             while (SystemClock.uptimeMillis() - t0 < maxMs) {
                 if (found.isNotEmpty()) { delay(3000); break }   // junta as opções (propagandas costumam vir primeiro) e escolhe o vídeo mais longo
@@ -415,10 +444,17 @@ if(document.body)document.body.style.setProperty('overflow','auto','important');
                     val k = wv.width / o.optDouble("W", wv.width.toDouble()).coerceAtLeast(1.0)
                     val vsrc = o.optString("video")
                     if (vsrc.startsWith("http")) { found.add(Sniffed(vsrc, url, CookieManager.getInstance().getCookie(vsrc) ?: "")); break }
-                    if (o.optBoolean("overlay")) { if (overlayTaps < 4) { tap(wv, wv.width / 2f, wv.height / 2f); overlayTaps++ } }
+                    val trap = o.optJSONObject("trap")
+                    if (o.optBoolean("overlay")) { if (overlayTaps < 6) { tap(wv, wv.width / 2f, wv.height / 2f); overlayTaps++ } }
+                    else if (trap != null && trapTaps < 8) {
+                        // proteção invisível do "primeiro clique": toca nela (toque de verdade, mais o clique de dentro da página) e a tira da frente
+                        tap(wv, (trap.getDouble("x") * k).toFloat(), (trap.getDouble("y") * k).toFloat())
+                        eval(wv, jsClick(trap.getDouble("x"), trap.getDouble("y")))
+                        trapTaps++; delay(350); eval(wv, HIDE_TRAP_JS)
+                    }
                     else {
                         val p = o.optJSONObject("player")
-                        if (p != null && playerTaps < 6 && round % 2 == 1) {
+                        if (p != null && playerTaps < 10 && (round % 2 == 1 || trapTaps > 0)) {
                             tap(wv, (p.getDouble("x") * k).toFloat(), (p.getDouble("y") * k).toFloat())
                             eval(wv, jsClick(p.getDouble("x"), p.getDouble("y")))
                             playerTaps++

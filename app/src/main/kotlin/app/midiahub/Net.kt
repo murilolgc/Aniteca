@@ -803,15 +803,35 @@ object Net {
     private val badImg = Regex("avatar|gravatar|logo|icon|emoji|sprite|loading|placeholder|banner|/ads?/|adserver|pixel|badge|button|spinner|blank\\.|1x1", RegexOption.IGNORE_CASE)
     private val imgExt = Regex("\\.(jpe?g|png|webp|gif)(\\?.*)?$", RegexOption.IGNORE_CASE)
 
+    /** Da lista "srcset" (várias versões da mesma imagem, 300w, 768w, 1200w...), a maior. Antes valia o "src", que costuma ser a versão pequena. */
+    private fun srcsetBest(img: Element): String? {
+        var best: String? = null; var bestW = -1.0
+        for (a in listOf("data-srcset", "srcset")) {
+            for (part in img.attr(a).split(",")) {
+                val t = part.trim().split(Regex("\\s+")); val u = t.firstOrNull().orEmpty()
+                if (u.isBlank() || u.startsWith("data:")) continue
+                val d = t.getOrNull(1) ?: ""
+                val w = when { d.endsWith("w") -> d.dropLast(1).toDoubleOrNull() ?: 0.0; d.endsWith("x") -> (d.dropLast(1).toDoubleOrNull() ?: 1.0) * 1000; else -> 0.0 }
+                val abs = try { java.net.URL(java.net.URL(img.baseUri()), u).toString() } catch (e: Exception) { continue }
+                if (w > bestW) { bestW = w; best = abs }
+            }
+        }
+        return best
+    }
     private fun imgUrl(img: Element): String {
-        for (a in listOf("data-src", "data-lazy-src", "data-original", "data-url", "data-cfsrc", "src")) {
+        // atributos que o próprio site marca como "arquivo original/grande" vêm primeiro; depois a maior versão do srcset; por último o src comum
+        for (a in listOf("data-orig-file", "data-full-url", "data-large-file", "data-original", "data-src", "data-lazy-src", "data-url", "data-cfsrc")) {
             val v = img.absUrl(a); if (v.isNotBlank() && !v.startsWith("data:")) return v
         }
-        for (a in listOf("data-srcset", "srcset")) {
-            val last = img.attr(a).split(",").map { it.trim().substringBefore(" ") }.lastOrNull { it.isNotBlank() }
-            if (last != null) { val v = try { java.net.URL(java.net.URL(img.baseUri()), last).toString() } catch (e: Exception) { "" }; if (v.isNotBlank()) return v }
-        }
+        srcsetBest(img)?.let { return it }
+        val v = img.absUrl("src"); if (v.isNotBlank() && !v.startsWith("data:")) return v
         return ""
+    }
+    /** Mesma imagem, ignorando o tamanho no nome (ex.: -300x400). Usado para saber se a "página" achada é só a capa da obra. */
+    fun sameImage(a: String, b: String?): Boolean {
+        if (b.isNullOrBlank()) return false
+        fun stem(u: String) = u.substringBefore('?').substringAfterLast('/').substringBeforeLast('.').replace(Regex("-\\d{2,4}x\\d{2,4}$"), "").lowercase()
+        return stem(a) == stem(b)
     }
     private fun pageImg(img: Element, pageHost: String?): Boolean {
         val u = imgUrl(img); if (u.isBlank() || badImg.containsMatchIn(u) || AdBlock.isAdUrl(u)) return false
