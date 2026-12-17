@@ -4,6 +4,10 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.19.7",
+        added = emptyList(),
+        changed = listOf("Amizades: sem apelido a conta não aparecia na busca dos amigos e o pedido enviado não chegava neles. Agora a tela de Amizades pede o apelido primeiro e só libera a busca depois"),
+        removed = emptyList()),
     Version("0.19.6",
         added = emptyList(),
         changed = listOf("Mangá: o leitor passa a pegar a maior versão de cada página (antes pegava a miniatura, que ficava ilegível); se a página da obra só tem a capa, o app entra na lista de capítulos em vez de mostrar a capa como página",

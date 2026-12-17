@@ -152,6 +152,7 @@ language plpgsql security definer set search_path = public as $$
 declare me uuid := auth.uid(); r record;
 begin
   if me is null then return 'login'; end if;
+  if not exists (select 1 from public.profiles where user_id = me) then return 'nonick'; end if;   -- sem apelido o pedido não aparece para a outra pessoa
   if target = me then return 'self'; end if;
   if not exists (select 1 from public.profiles where user_id = target) then return 'notfound'; end if;
   if exists (select 1 from public.friendships where a = least(me, target) and b = greatest(me, target)) then return 'friends'; end if;

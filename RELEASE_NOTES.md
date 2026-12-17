@@ -1,5 +1,8 @@
-Aniteca 0.19.6
+Aniteca 0.19.7
 
+- Amizades: a tela pede o apelido primeiro (sem ele os amigos não te achavam e o pedido não chegava).
+
+Da 0.19.6:
 - Mangá: o leitor pega a maior versão de cada página (antes pegava a miniatura, ilegível); se a página da obra só tem a capa, o app entra na lista de capítulos.
 - Anime: o app toca sozinho na proteção invisível do "primeiro clique" por cima do player e tenta de novo até o vídeo abrir.
 

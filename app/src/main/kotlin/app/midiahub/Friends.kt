@@ -171,6 +171,7 @@ class FriendsState(private val backend: Backend, private val scope: CoroutineSco
             "pending" -> "Você já enviou um pedido para ${u.nick}."
             "friends" -> "Vocês já são amigos."
             "self" -> "Você não pode adicionar a si mesmo."
+            "nonick" -> "Escolha seu apelido (Ajustes → Amizades) para a outra pessoa te ver e receber o pedido."
             else -> "Não encontrei essa pessoa."
         }
         refresh(); busy = false
@@ -239,17 +240,28 @@ private val RED = Color(0xFFC62828)
 @Composable fun FriendsSection(st: AppState, lib: Library) {
     val fr = st.fr
     var q by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { fr.refresh() }
+    var nickDlg by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { fr.refresh(); if (st.session && st.nick == null) st.nick = st.backend.cloudLoadNick() }
     if (!st.session) { Text("Para usar amizades, entre na sua conta (Ajustes → Conta e nuvem).", Modifier.padding(16.dp)); return }
+    if (nickDlg) NickDialog(st) { nickDlg = false }
+    val hasNick = st.nick != null
     val incoming = fr.requests.filter { it.direction == "in" && it.status == "pending" }
     val outgoing = fr.requests.filter { it.direction == "out" }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item { Text("Amizades", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold) }
+        if (!hasNick) item {
+            // sem apelido a conta não aparece na busca dos amigos e os pedidos enviados não chegam até eles
+            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Escolha seu apelido primeiro", fontWeight = FontWeight.Bold)
+                Text("Sem apelido, seus amigos não te encontram na busca e o seu pedido de amizade não aparece para eles.", style = MaterialTheme.typography.bodyMedium)
+                Button({ nickDlg = true }) { Text("✎ Escolher apelido") }
+            } }
+        }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(q, { q = it }, Modifier.weight(1f), label = { Text("Buscar por apelido ou e-mail") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-                Button({ fr.search(q) }, enabled = q.trim().length >= 2 && !fr.busy) { Text("Buscar") }
+                Button({ fr.search(q) }, enabled = hasNick && q.trim().length >= 2 && !fr.busy) { Text("Buscar") }
             }
         }
         if (fr.busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
