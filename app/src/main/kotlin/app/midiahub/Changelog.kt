@@ -4,6 +4,14 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.19.9",
+        added = emptyList(),
+        changed = listOf("Aniteca Neo: a biblioteca agora tem só o 🔎 no topo; a barra de pesquisa abre ao tocar nele (← fecha), igual ao tema Aniteca"),
+        removed = emptyList()),
+    Version("0.19.8",
+        added = emptyList(),
+        changed = listOf("Sites de galeria (como o HentaiFox): o título dos cards agora é o nome da obra, não o rótulo da categoria (\"Doujinshi\", \"Manga\"); a galeria que só mostra miniaturas passa a abrir cada página e ler as imagens em alta resolução"),
+        removed = emptyList()),
     Version("0.19.7",
         added = emptyList(),
         changed = listOf("Amizades: sem apelido a conta não aparecia na busca dos amigos e o pedido enviado não chegava neles. Agora a tela de Amizades pede o apelido primeiro e só libera a busca depois"),

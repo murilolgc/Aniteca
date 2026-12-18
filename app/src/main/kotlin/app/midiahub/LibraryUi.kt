@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
@@ -56,28 +57,32 @@ import kotlin.math.roundToInt
     if (LocalAniyomi.current) { AniyomiLibraryScreen(st, lib, cl); return }   // tema "Aniteca": biblioteca no estilo do Aniyomi
     val type = lib.settings.libraryType.coerceIn(0, 1)
     var filters by remember { mutableStateOf(false) }
-    var libQ by remember { mutableStateOf("") }
+    var libQ by remember { mutableStateOf("") }; var searching by remember { mutableStateOf(false) }   // só o 🔎 no topo; a barra abre ao tocar (como no tema Aniteca)
     val libPool = remember(lib.items, type) { lib.items.filter { lib.visible(it) && it.kind == listOf(Kind.VIDEO, Kind.COMIC)[type] }
         .flatMap { listOf(it.title, it.author) }.filter { it.isNotBlank() }.distinct() }
     LaunchedEffect(Unit) { st.checkNew() }   // olha se há episódios/páginas novos (aos poucos, sem travar)
     val selected = remember { mutableStateListOf<String>() }
     var visible by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(type) { selected.clear() }
-    PlatformBackHandler(selected.isNotEmpty()) { selected.clear() }
+    PlatformBackHandler(selected.isNotEmpty() || searching) { if (selected.isNotEmpty()) selected.clear() else { searching = false; libQ = "" } }
     val kindNow = listOf(Kind.VIDEO, Kind.COMIC)[type]
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty()) SelectionHeader(selected, visible)
+        else if (searching) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ searching = false; libQ = "" }) { Text("←", fontSize = 22.sp) }
+            AutoCompleteField(libQ, { libQ = it }, libPool, Modifier.weight(1f), placeholder = { Text("Pesquisar (nome, autor ou tag)") },
+                trailing = { if (libQ.isNotEmpty()) TextButton({ libQ = "" }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") } })
+        }
         else Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(38.dp))
             listOf("Animes", "Mangás").forEachIndexed { i, t ->
                 if (type == i) Button({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
                 else OutlinedButton({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
             }
+            IconButton({ searching = true }) { Text("🔎", fontSize = 20.sp) }
             TextButton({ filters = !filters }) { Text(if (filters) "⋯▴" else "⋯") }
         }
-        AutoCompleteField(libQ, { libQ = it }, libPool, Modifier.fillMaxWidth().padding(vertical = 4.dp), placeholder = { Text("Pesquisar na biblioteca (nome, autor ou tag)") },
-            leadingIcon = { Text("🔎") }, trailing = { if (libQ.isNotEmpty()) TextButton({ libQ = "" }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("✕") } })
         Row(verticalAlignment = Alignment.CenterVertically) {
             Chip(lib.settings.groupSimilar, "🗂 Agrupar semelhantes") { st.setGroupSimilar(!lib.settings.groupSimilar) }
             if (st.analysisMsg.isNotBlank()) Text(st.analysisMsg, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelSmall)

@@ -171,10 +171,21 @@ object Net {
 
     private val junkSel = "nav, header, footer, aside, .sidebar, #sidebar, .widget, .menu, .navbar, .related, .popular, .trending, .slider, .carousel, .banner"
 
+    private val catWord = Regex("^(doujinshi|doujin|manga|manhwa|manhua|comics?|western|image\\s*set|artist\\s*cg|game\\s*cg|non-?h|misc|cosplay|novel|hentai|new|hot|popular|top|raw)$", RegexOption.IGNORE_CASE)
+    private val catPath = Regex("/(category|categories|tags?|genres?|types?|parody|parodies|artists?|groups?|languages?|characters?)/", RegexOption.IGNORE_CASE)
+    /** Cabeçalho que é só o rótulo da categoria ("Doujinshi", "Manga"), com link para /category/...: não é o nome da obra. */
+    private fun isCategoryHeading(h: Element): Boolean {
+        val l = h.selectFirst("a[href]")?.absUrl("href") ?: ""
+        return catPath.containsMatchIn(l) || catWord.matches(h.text().trim())
+    }
     private fun cardTitle(a: Element, img: Element): String {
         a.attr("title").trim().takeIf { it.isNotBlank() }?.let { return it.take(140) }
         val box = a.parent()?.parent()?.takeIf { p -> p.select("a[href]:has(img)").size <= 1 } ?: a.parent()
-        box?.selectFirst("h1,h2,h3,h4,h5,h6,[class*=title],[class*=name]")?.text()?.trim()?.takeIf { it.isNotBlank() }?.let { return it.take(140) }
+        val heads = box?.select("h1,h2,h3,h4,h5,h6,[class*=title],[class*=name]")?.filter { it.text().isNotBlank() && !isCategoryHeading(it) }.orEmpty()
+        val href = a.absUrl("href").trimEnd('/')
+        // o título de verdade costuma ser o cabeçalho cujo link abre a mesma obra do card
+        heads.firstOrNull { h -> h.selectFirst("a[href]")?.absUrl("href")?.trimEnd('/') == href }?.text()?.trim()?.let { return it.take(140) }
+        heads.firstOrNull()?.text()?.trim()?.let { return it.take(140) }
         return img.attr("alt").ifBlank { a.text() }.trim().take(140)
     }
     private val adultBadge = Regex("(\\+\\s?18|\\b18\\s?\\+|\\badult[oa]?s?\\b|hentai|nsfw|\\br-?18\\b|erotic)", RegexOption.IGNORE_CASE)
@@ -860,7 +871,77 @@ object Net {
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
     fun resolvePages(pageUrl: String, cookie: String): List<String> =
-        Social.images(pageUrl) ?: pagesFrom(html(pageUrl, cookie), pageUrl).also { l -> l.forEach { noteRef(it, pageUrl) } }
+        Social.images(pageUrl) ?: run {
+            val d = html(pageUrl, cookie)
+            (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).also { l -> l.forEach { noteRef(it, pageUrl) } }
+        }
+
+    // ---------- galeria de MINIATURAS que abre uma página por imagem (ex.: /gallery/ID/ -> /g/ID/1/, /g/ID/2/ ...) ----------
+    private val readerCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val thumbName = Regex("thumb|/th/|_th\\b|\\d+t\\.(?:jpe?g|png|webp|gif)(?:\\?.*)?$|/cover\\.", RegexOption.IGNORE_CASE)
+    private val totalRx = Regex("(?:pages?|p[aá]ginas?)\\s*[:：]\\s*(\\d{1,4})|(\\d{1,4})\\s+(?:pages?|p[aá]ginas?)\\b", RegexOption.IGNORE_CASE)
+    private fun stemOf(u: String) = u.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+    private fun pathDir(u: String) = try { java.net.URL(u).path.substringBeforeLast('/') } catch (e: Exception) { dirOf(u) }
+
+    /** A imagem grande de uma página do leitor (a primeira imagem que não é miniatura, capa ou anúncio). */
+    private fun readerImage(url: String, cookie: String): String? {
+        val d = try { html(url, cookie) } catch (e: Exception) { return null }
+        val main = d.select("img#gimg, img#image, img#main-image, img.main-image, img[id*=page], img[class*=page], img[class*=full], img[itemprop=image], #reader img, .reader img, #viewer img, #content img, figure img").map { imgUrl(it) }
+        val any = d.select("img").map { imgUrl(it) }
+        return (main + any).firstOrNull { it.startsWith("http") && imgExt.containsMatchIn(it) && !badImg.containsMatchIn(it) && !thumbName.containsMatchIn(it) && !AdBlock.isAdUrl(it) }
+    }
+
+    /**
+     * Página da obra só com miniaturas numeradas, cada uma levando a uma página do leitor (…/1/, …/2/, …): o app abre cada página
+     * e pega a imagem de alta resolução, em vez de usar as miniaturas. Devolve null se a página não for assim (o fluxo normal segue).
+     */
+    fun readerPages(d: Document, pageUrl: String, cookie: String): List<String>? {
+        readerCache[pageUrl]?.let { return it }
+        val host = hostOf(pageUrl)
+        val tail = Regex("^(.*/)(\\d{1,4})/?$")
+        val groups = HashMap<String, java.util.TreeMap<Int, Element>>()
+        for (a in d.select("a[href]:has(img)")) {
+            val h = a.absUrl("href").substringBefore('#').substringBefore('?')
+            if (h.isBlank() || hostOf(h) != host) continue
+            val m = tail.matchEntire(h) ?: continue
+            val n = m.groupValues[2].toIntOrNull() ?: continue
+            groups.getOrPut(m.groupValues[1]) { java.util.TreeMap() }.putIfAbsent(n, a)
+        }
+        val best = groups.entries.maxByOrNull { it.value.size } ?: return null
+        val prefix = best.key; val map = best.value
+        if (map.size < 3 || map.firstKey() != 1 || map.lastKey() != map.size) return null   // tem que ser 1, 2, 3... seguidos
+        if (pageUrl.startsWith(prefix)) return null                                          // já está dentro do leitor
+        val firstA = map[1] ?: return null
+        val href1 = firstA.absUrl("href").substringBefore('#').substringBefore('?')
+        val thumb = firstA.selectFirst("img")?.let { imgUrl(it) } ?: return null
+        val declared = totalRx.find(d.body()?.text().orEmpty())?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }?.toIntOrNull() ?: 0
+        val total = maxOf(map.size, if (declared in map.size..600) declared else 0)
+        fun urlFor(i: Int): String = map[i]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: href1.replace(Regex("/1(/?)$"), "/$i$1")
+        val full1 = readerImage(href1, cookie)
+        if (full1 == null) {
+            // a imagem grande não está no HTML da página (o site monta por JavaScript): usa o padrão das miniaturas (1t.jpg -> 1.jpg), se a imagem abrir
+            val m = Regex("^(.*/)(\\d+)t\\.([A-Za-z0-9]{3,4})(\\?.*)?$").matchEntire(thumb) ?: return null
+            fun guess(i: Int) = m.groupValues[1] + i + "." + m.groupValues[3]
+            if (!Thumbs.loads(guess(1), pageUrl)) return null
+            val byRule = (1..total).map { guess(it) }
+            readerCache[pageUrl] = byRule
+            return byRule
+        }
+        // confere que é mesmo galeria: a imagem grande é a mesma da miniatura (mesma pasta ou mesmo nome, ex.: 1t.jpg -> 1.jpg)
+        if (pathDir(full1) != pathDir(thumb) && stemOf(full1) != stemOf(thumb).removeSuffix("t")) return null
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        try {
+            val futs = (1..total).map { i ->
+                pool.submit(java.util.concurrent.Callable<String?> {
+                    if (i == 1) full1 else { var r: String? = null; repeat(2) { if (r == null) r = readerImage(urlFor(i), cookie) }; r }
+                })
+            }
+            val out = futs.map { f -> try { f.get(120, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null } }.filterNotNull()
+            if (out.size < total * 0.8 || out.distinct().size < out.size * 0.9) return null   // não deu certo: segue o jeito antigo
+            readerCache[pageUrl] = out
+            return out
+        } finally { pool.shutdownNow() }
+    }
 
     /** Página de imagem: a(s) imagem(ns) principal(is). Galeria com várias imagens vira lista; senão, só a melhor (original, imagem grande ou og:image). */
     fun resolveImages(pageUrl: String, cookie: String): List<String> {
@@ -912,8 +993,10 @@ object Net {
         return if (scr.size > dom.size * 1.3) scr else dom      // usa a lista do script quando ela é mais completa
     }
 
-    fun pagesFromHtml(html: String, url: String): List<String> =
-        pagesFrom(Jsoup.parse(html, url), url).also { l -> l.forEach { noteRef(it, url) } }
+    fun pagesFromHtml(html: String, url: String): List<String> {
+        val d = Jsoup.parse(html, url)
+        return (readerPages(d, url, "") ?: pagesFrom(d, url)).also { l -> l.forEach { noteRef(it, url) } }
+    }
 
     /** Capa da página (og:image, pôster do vídeo, imagem de capa) que realmente abre; null se não achar. */
     fun pageCover(pageUrl: String, cookie: String): String? {

@@ -1,5 +1,11 @@
-Aniteca 0.19.7
+Aniteca 0.19.9
 
+- Aniteca Neo: a biblioteca tem só o 🔎 no topo; a barra de pesquisa abre ao tocar nele, como no tema Aniteca.
+
+Da 0.19.8:
+- Sites de galeria (como o HentaiFox): o título dos cards é o nome da obra (não "Doujinshi"/"Manga") e a galeria de miniaturas abre cada página e lê as imagens em alta resolução.
+
+Da 0.19.7:
 - Amizades: a tela pede o apelido primeiro (sem ele os amigos não te achavam e o pedido não chegava).
 
 Da 0.19.6:
