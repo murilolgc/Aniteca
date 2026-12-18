@@ -4,6 +4,16 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.19.11",
+        added = emptyList(),
+        changed = listOf("Mangá: galerias que mostram só parte das páginas (\"View More / View All\", como no HentaiFox) agora vêm completas: o app usa o total de páginas da galeria, confere cada imagem e tenta de novo as que falharem, em vez de parar nas primeiras",
+            "Mangá: a página renderizada sempre abre \"View All / Ver tudo / Carregar mais\" antes de ler as páginas"),
+        removed = emptyList()),
+    Version("0.19.10",
+        added = emptyList(),
+        changed = listOf("Downloads: cancelar (✕ ou \"Cancelar tudo\") agora cancela de vez; o download só volta se você mandar baixar de novo (antes voltava quando o app fechava e abria)",
+            "Atualização: o app fecha para atualizar, como o Android faz normalmente; saiu o reabrir sozinho, o aviso \"Aniteca atualizado\" e o pedido de \"Exibir sobre outros apps\""),
+        removed = emptyList()),
     Version("0.19.9",
         added = emptyList(),
         changed = listOf("Aniteca Neo: a biblioteca agora tem só o 🔎 no topo; a barra de pesquisa abre ao tocar nele (← fecha), igual ao tema Aniteca"),

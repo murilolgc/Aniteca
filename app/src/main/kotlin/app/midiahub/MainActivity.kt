@@ -98,7 +98,6 @@ class MainActivity : FragmentActivity() {
     private var started = false      // false = está mostrando a tela do erro (não mexe no app por trás)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try { (getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager).cancel(7001) } catch (e: Throwable) { }   // o app abriu: some o aviso "Aniteca atualizado"
         WebSearch.activityRef = java.lang.ref.WeakReference(this)   // o navegador invisível dos downloads é preso à janela (página "escondida" não roda o player)
         val crashFile = File(filesDir, "crash.txt")
         val crash = try { if (crashFile.exists()) crashFile.readText() else null } catch (e: Throwable) { null }

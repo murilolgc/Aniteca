@@ -124,7 +124,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun episodes(pageUrl: String) = io { Net.episodes(pageUrl, cookieFor(pageUrl)) }
     override suspend fun analyze(base: String) = io { Net.analyze(base, cookieFor(base)) }
     override suspend fun collectPaged(pageUrl: String) = io { Net.collectPaged(pageUrl, cookieFor(pageUrl)) }
-    override suspend fun renderedHtml(url: String): String? = WebSearch.render(url, cookieFor(url))?.html
+    override suspend fun renderedHtml(url: String): String? = WebSearch.render(url, cookieFor(url), expand = true)?.html   // sempre abre "View All / Ver tudo / Carregar mais" antes de ler
     override suspend fun resolveImages(pageUrl: String) = io { Net.resolveImages(pageUrl, cookieFor(pageUrl)) }
     override fun cookieHeader(url: String) = cookieFor(url)
     override suspend fun browse(url: String) = io { Net.browse(url, cookieFor(url)) }

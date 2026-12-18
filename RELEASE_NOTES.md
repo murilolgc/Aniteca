@@ -1,5 +1,13 @@
-Aniteca 0.19.9
+Aniteca 0.19.11
 
+- Mangá: galerias que mostram só parte das páginas ("View More / View All") vêm completas; o app confere cada imagem e tenta de novo as que falharem.
+- Mangá: a página renderizada sempre abre "View All / Ver tudo / Carregar mais" antes de ler.
+
+Da 0.19.10:
+- Downloads: cancelar (✕ ou "Cancelar tudo") cancela de vez; só baixa de novo se você mandar.
+- Atualização: o app fecha para atualizar (sem reabrir sozinho e sem pedir "Exibir sobre outros apps").
+
+Da 0.19.9:
 - Aniteca Neo: a biblioteca tem só o 🔎 no topo; a barra de pesquisa abre ao tocar nele, como no tema Aniteca.
 
 Da 0.19.8:

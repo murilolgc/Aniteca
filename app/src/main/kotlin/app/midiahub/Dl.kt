@@ -341,16 +341,32 @@ object DownloadCenter {
         e?.run?.cancelled = true
         progress.remove(url)
         scope.launch {
-            backend.discardDownload(item)
+            // primeiro grava "cancelado" na biblioteca (senão, se o app fechar logo depois, o download voltava ao reabrir); só então apaga os pedaços
             backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl == url) it.copy(dlStatus = "", dlPct = 0f) else it }) }
+            backend.discardDownload(item)
             poke()
         }
     }
 
-    /** Sair da conta: para tudo (a pasta de downloads é apagada logo depois). */
+    /**
+     * Cancela tudo (botão "Cancelar tudo" e sair da conta). Cada item sai da fila E volta a "não baixado" na biblioteca salva:
+     * antes só a fila da memória era esvaziada, e ao reabrir o app os downloads "interrompidos" voltavam sozinhos.
+     * Só baixam de novo se você mandar baixar outra vez.
+     */
     fun cancelAll() {
-        synchronized(lock) { entries.forEach { it.dead = true; it.run.cancelled = true }; entries.clear(); manualOrder = false; publish() }
+        val gone = synchronized(lock) {
+            val l = entries.toList()
+            l.forEach { it.dead = true; it.run.cancelled = true }
+            entries.clear(); manualOrder = false; publish(); l
+        }
         progress.clear()
+        if (gone.isEmpty()) return
+        val urls = gone.map { it.item.pageUrl }.toHashSet()
+        scope.launch {
+            gone.first().backend.mutate { l -> l.copy(items = l.items.map { if (it.pageUrl in urls) it.copy(dlStatus = "", dlPct = 0f) else it }) }
+            gone.forEach { try { it.backend.discardDownload(it.item) } catch (e: Exception) { } }
+            poke()
+        }
     }
 }
 

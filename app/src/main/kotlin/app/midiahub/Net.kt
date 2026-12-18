@@ -891,9 +891,17 @@ object Net {
         return (main + any).firstOrNull { it.startsWith("http") && imgExt.containsMatchIn(it) && !badImg.containsMatchIn(it) && !thumbName.containsMatchIn(it) && !AdBlock.isAdUrl(it) }
     }
 
+    /** A imagem existe e abre? (pede só o começo do arquivo; serve para conferir um endereço deduzido sem baixar a página inteira.) */
+    private fun imageExists(url: String, referer: String): Boolean = try {
+        Net.http.newCall(req(url, "", referer).newBuilder().header("Range", "bytes=0-2047").build()).execute().use { r ->
+            (r.code == 200 || r.code == 206) && (r.header("Content-Type")?.lowercase() ?: "image/").let { it.startsWith("image/") || it.contains("octet") }
+        }
+    } catch (e: Exception) { false }
+
     /**
-     * Página da obra só com miniaturas numeradas, cada uma levando a uma página do leitor (…/1/, …/2/, …): o app abre cada página
-     * e pega a imagem de alta resolução, em vez de usar as miniaturas. Devolve null se a página não for assim (o fluxo normal segue).
+     * Página da obra só com miniaturas numeradas, cada uma levando a uma página do leitor (…/1/, …/2/, …): o app monta a lista
+     * COMPLETA (usa o total "Pages: 36" da página, sem depender de apertar "View All") e pega a imagem de alta resolução de cada uma,
+     * em vez de usar as miniaturas. Devolve null se a página não for assim (o fluxo normal segue).
      */
     fun readerPages(d: Document, pageUrl: String, cookie: String): List<String>? {
         readerCache[pageUrl]?.let { return it }
@@ -911,33 +919,37 @@ object Net {
         val prefix = best.key; val map = best.value
         if (map.size < 3 || map.firstKey() != 1 || map.lastKey() != map.size) return null   // tem que ser 1, 2, 3... seguidos
         if (pageUrl.startsWith(prefix)) return null                                          // já está dentro do leitor
-        val firstA = map[1] ?: return null
-        val href1 = firstA.absUrl("href").substringBefore('#').substringBefore('?')
-        val thumb = firstA.selectFirst("img")?.let { imgUrl(it) } ?: return null
+        val href1 = map[1]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: return null
         val declared = totalRx.find(d.body()?.text().orEmpty())?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }?.toIntOrNull() ?: 0
         val total = maxOf(map.size, if (declared in map.size..600) declared else 0)
         fun urlFor(i: Int): String = map[i]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: href1.replace(Regex("/1(/?)$"), "/$i$1")
-        val full1 = readerImage(href1, cookie)
-        if (full1 == null) {
-            // a imagem grande não está no HTML da página (o site monta por JavaScript): usa o padrão das miniaturas (1t.jpg -> 1.jpg), se a imagem abrir
-            val m = Regex("^(.*/)(\\d+)t\\.([A-Za-z0-9]{3,4})(\\?.*)?$").matchEntire(thumb) ?: return null
-            fun guess(i: Int) = m.groupValues[1] + i + "." + m.groupValues[3]
-            if (!Thumbs.loads(guess(1), pageUrl)) return null
-            val byRule = (1..total).map { guess(it) }
-            readerCache[pageUrl] = byRule
-            return byRule
+
+        // padrão das miniaturas: ".../5t.jpg" é a miniatura da página 5, e a imagem grande é ".../5.jpg"
+        val ruleRx = Regex("^(.*/)(\\d+)t\\.([A-Za-z0-9]{3,4})(\\?.*)?$")
+        val rule = HashMap<Int, MatchResult>()
+        for ((i, a) in map) { val t = a.selectFirst("img")?.let { imgUrl(it) } ?: continue; ruleRx.matchEntire(t)?.takeIf { it.groupValues[2].toIntOrNull() == i }?.let { rule[i] = it } }
+        val lastRule = rule.entries.maxByOrNull { it.key }?.value
+        if (lastRule == null) {
+            // sem esse padrão: só aceita se a imagem grande da página 1 for mesmo a da miniatura (mesma pasta ou mesmo nome)
+            val thumb = map[1]?.selectFirst("img")?.let { imgUrl(it) } ?: return null
+            val f1 = readerImage(href1, cookie) ?: return null
+            if (pathDir(f1) != pathDir(thumb) && stemOf(f1) != stemOf(thumb).removeSuffix("t")) return null
         }
-        // confere que é mesmo galeria: a imagem grande é a mesma da miniatura (mesma pasta ou mesmo nome, ex.: 1t.jpg -> 1.jpg)
-        if (pathDir(full1) != pathDir(thumb) && stemOf(full1) != stemOf(thumb).removeSuffix("t")) return null
-        val pool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        fun byRule(i: Int): String? = rule[i]?.let { m -> (m.groupValues[1] + i + "." + m.groupValues[3]).takeIf { imageExists(it, pageUrl) } }
+        fun byGuess(i: Int): String? { val m = lastRule ?: return null
+            for (ext in listOf(m.groupValues[3], "jpg", "png", "webp", "gif").distinct()) { val c = m.groupValues[1] + i + "." + ext; if (imageExists(c, pageUrl)) return c }
+            return null }
+        fun resolve(i: Int): String? = byRule(i) ?: byGuess(i) ?: (if (lastRule == null) readerImage(urlFor(i), cookie) else readerImage(urlFor(i), cookie)?.takeIf { pathDir(it) == pathDir(lastRule.groupValues[1] + "x") })
+
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(5)
         try {
-            val futs = (1..total).map { i ->
-                pool.submit(java.util.concurrent.Callable<String?> {
-                    if (i == 1) full1 else { var r: String? = null; repeat(2) { if (r == null) r = readerImage(urlFor(i), cookie) }; r }
-                })
-            }
-            val out = futs.map { f -> try { f.get(120, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null } }.filterNotNull()
-            if (out.size < total * 0.8 || out.distinct().size < out.size * 0.9) return null   // não deu certo: segue o jeito antigo
+            val futs = (1..total).map { i -> pool.submit(java.util.concurrent.Callable<String?> { var r: String? = null; repeat(2) { n -> if (r == null) { r = resolve(i); if (r == null) Thread.sleep(300L * (n + 1)) } }; r }) }
+            val got = arrayOfNulls<String>(total + 1)
+            futs.forEachIndexed { k, f -> got[k + 1] = try { f.get(150, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { null } }
+            // as que falharam (site devagar ou limitando pedidos) são tentadas de novo, uma por vez, em vez de ficarem de fora
+            for (i in 1..total) if (got[i] == null) { repeat(3) { n -> if (got[i] == null) { got[i] = try { resolve(i) } catch (e: Exception) { null }; if (got[i] == null) Thread.sleep(600L * (n + 1)) } } }
+            val out = (1..total).mapNotNull { got[it] }
+            if (out.size < total * 0.5 || out.distinct().size < out.size * 0.9) return null   // não deu certo: segue o jeito antigo
             readerCache[pageUrl] = out
             return out
         } finally { pool.shutdownNow() }
