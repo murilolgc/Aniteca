@@ -212,7 +212,8 @@ fun doneEntry(st: AppState, i: Item, status: Status?): Pair<String, () -> Unit> 
  * Vídeo baixado NÃO é imagem: antes ele era passado como se fosse a capa e o espaço ficava em branco. Se a capa do site
  * não abrir (sem internet, link morto), cai para o quadro do vídeo baixado.
  */
-@Composable fun ItemCover(st: AppState, i: Item, desc: String?, modifier: Modifier = Modifier) {
+@Composable fun ItemCover(st: AppState, i: Item, desc: String?, modifier: Modifier = Modifier, badge: Boolean = true) {
+    if (badge) LaunchedEffect(i.pageUrl) { Ratings.request(i) }   // procura a nota (MyAnimeList/IMDb) aos poucos, em segundo plano
     val local = remember(i.localPath) { i.localPath?.let { st.backend.firstLocalImage(it) } }
     val thumb = i.thumb?.takeIf { it.isNotBlank() }
     var failed by remember(thumb, local) { mutableStateOf(false) }
@@ -220,7 +221,13 @@ fun doneEntry(st: AppState, i: Item, status: Status?): Pair<String, () -> Unit> 
         value = if (local == null && (thumb == null || failed)) i.localPath?.let { p -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { st.backend.videoFrame(p) } } else null
     }
     val model: Any? = local ?: (if (failed) frame else thumb ?: frame)
-    AsyncImage(model, desc, modifier.background(Color(0xFF1E1E22)), contentScale = ContentScale.Crop, onError = { if (model === thumb) failed = true })
+    Box(modifier.background(Color(0xFF1E1E22))) {
+        AsyncImage(model, desc, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { if (model === thumb) failed = true })
+        if (badge) Ratings.badge(i)?.let { b ->
+            Text(b, Modifier.align(Alignment.TopEnd).padding(3.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+        }
+    }
 }
 
 private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3).map { i -> i.localPath?.let { st.backend.firstLocalImage(it) } ?: i.thumb }
@@ -309,7 +316,7 @@ private fun coversOf(st: AppState, items: List<Item>): List<Any?> = items.take(3
     Column(Modifier.then(if (isSel) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
         .combinedClickable(onClick = { if (selected?.isNotEmpty() == true) toggle() }, onLongClick = { toggle() })) {
         ListItem(colors = liClear(), 
-            leadingContent = { ItemCover(st, i, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
+            leadingContent = { ItemCover(st, i, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp)), badge = false) },
             headlineContent = { Text(i.title, maxLines = 2) },
             supportingContent = { Column {
                 if (i.hasNew()) NewRibbon()

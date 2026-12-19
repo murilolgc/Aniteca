@@ -267,6 +267,9 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         val key = sha(item.pageUrl)
         File(dir, "media").listFiles { f -> f.name.startsWith(key) }?.forEach { it.deleteRecursively() }
     } }
+    override fun appDir(): File? = dir
+    override fun secretGet(k: String): String? = secrets.get(k)
+    override fun secretPut(k: String, v: String?) { secrets.put(k, v) }
     override fun deleteLocal(path: String) { File(path).deleteRecursively(); File(File(dir, "covers"), sha(path) + ".jpg").delete() }
     override fun localExists(path: String) = File(path).exists()
     override fun localPages(path: String): List<Any> = File(path).let { if (it.isDirectory) it.listFiles()!!.sortedBy { f -> f.name } else listOf(it) }

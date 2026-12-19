@@ -112,6 +112,7 @@ import kotlinx.coroutines.launch
                     }
                 }
                 if (st.showProfile) ProfileScreen(st, lib) { st.showProfile = false }
+                if (st.showRatings) ConnectionsScreen(st, lib) { st.showRatings = false }
                 if (st.fr.view != null) FriendProfileScreen(st, lib)
                 st.loginSource?.let { ls -> SiteLoginScreen(st, ls) { st.loginSource = null } }
                 st.groupKey?.let { gk -> GroupScreen(st, lib, gk, clusters) }
@@ -321,7 +322,7 @@ import kotlinx.coroutines.launch
             val status = libStatus(lib, i)
             ListItem(colors = liClear(), modifier = Modifier.clickable { if (selMode) { chosen = if (i.pageUrl in chosen) chosen - i.pageUrl else chosen + i.pageUrl } else { st.viewing = i } },
                 leadingContent = { if (selMode) Checkbox(i.pageUrl in chosen, { chosen = if (it) chosen + i.pageUrl else chosen - i.pageUrl })
-                    else Box { ItemCover(st, i, null, Modifier.size(width = 84.dp, height = 56.dp).clip(RoundedCornerShape(8.dp))); if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart)) } },
+                    else Box { ItemCover(st, i, null, Modifier.size(width = 84.dp, height = 56.dp).clip(RoundedCornerShape(8.dp)), badge = false); if (i.hasNew()) NewRibbon(Modifier.align(Alignment.TopStart)) } },
                 headlineContent = { Text((if (status?.done == true) "✓ " else "") + i.title, maxLines = 2) },
                 supportingContent = { Column { Text(if (i.localPath != null) "Baixado" else "Só online"); StatusLine(status) } },
                 trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
@@ -417,6 +418,7 @@ private fun DrawScope.drawPhoneIcon() {
             if (st.isAdmin) item { SettingRow("💡", "Ideias recebidas", "dos usuários") { sec = "ideas" } }
             else item { SettingRow("💡", "Pedidos", "enviar ideia ao admin") { sec = "requests" } }
             item { SettingRow("👤", "Perfil", if (st.session) (st.backend.email() ?: "") else "Sem conta") { st.showProfile = true } }
+            item { SettingRow("⭐", "Notas e listas", "MyAnimeList · IMDb") { st.showRatings = true } }
             item { SettingRow("🖼", "Ícone de perfil", "foto, emoji e cor") { sec = "avatar" } }
             item { val n = st.fr.requests.count { it.direction == "in" && it.status == "pending" }
                 SettingRow("👥", "Amizades", "buscar, pedidos e amigos" + (if (n > 0) " · $n pedido(s) novo(s)" else "")) { sec = "friends" } }

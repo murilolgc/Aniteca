@@ -97,6 +97,7 @@ import androidx.compose.foundation.background
                     ActionTile("🌐", "WebView") { onWeb() }
                 }
             }
+            if (book.kind == Kind.VIDEO) item { Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { RatingsCard(st, book) } }
             if (desc.isNotBlank()) item { Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { DescBlock(desc) } }
             if (tags.isNotEmpty()) item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)) {

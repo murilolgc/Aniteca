@@ -1,5 +1,8 @@
-Aniteca 0.19.11
+Aniteca 0.20.0
 
+- Novo: Notas e listas (Ajustes e Perfil). Conecte o MyAnimeList (nota da comunidade, sua lista, enviar a sua nota) e o IMDb (série, episódios, crítica). O app reconhece a obra pelo nome e mostra a nota na capa, na busca e na tela da obra.
+
+Da 0.19.11:
 - Mangá: galerias que mostram só parte das páginas ("View More / View All") vêm completas; o app confere cada imagem e tenta de novo as que falharem.
 - Mangá: a página renderizada sempre abre "View All / Ver tudo / Carregar mais" antes de ler.
 

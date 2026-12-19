@@ -224,7 +224,14 @@ import kotlin.math.roundToInt
 @Composable fun HitCard(st: AppState, s: Source, h: Hit, inLib: Boolean = false, tag: Boolean = false, modifier: Modifier = Modifier) {
     val copy = rememberAuthorCopy(st)
     Column(modifier.clickable { st.viewing = Item(h.pageUrl, s.baseUrl, h.title, h.thumb, effKind(s, h), s.adult || h.adult, author = h.author ?: "") }) {
-        Thumb(h.thumb, h.title, Modifier.fillMaxWidth().aspectRatio(if (effKind(s, h) == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
+        Box {
+            Thumb(h.thumb, h.title, Modifier.fillMaxWidth().aspectRatio(if (effKind(s, h) == Kind.VIDEO) 16 / 9f else 0.72f).clip(RoundedCornerShape(8.dp)))
+            // nota da comunidade quando o nome é de uma obra já reconhecida (mesmo nome ou variação dele)
+            Ratings.badgeFor(h.title)?.let { b ->
+                Text(b, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+            }
+        }
         Text(h.title, maxLines = 2, style = MaterialTheme.typography.bodySmall)
         h.author?.takeIf { it.isNotBlank() }?.let { a -> AuthorLine(a, copy, style = MaterialTheme.typography.labelSmall) }
         if (inLib) Text("✓ Na biblioteca", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -239,7 +246,7 @@ import kotlin.math.roundToInt
     val copy = rememberAuthorCopy(st)
     Column {
         ListItem(colors = liClear(), leadingContent = { Thumb(h.thumb, null, Modifier.size(56.dp).clip(RoundedCornerShape(6.dp))) },
-            headlineContent = { Text(h.title, maxLines = 2) },
+            headlineContent = { Text(h.title + (Ratings.badgeFor(h.title)?.let { "   $it" } ?: ""), maxLines = 2) },
             supportingContent = { Column {
                 h.author?.takeIf { it.isNotBlank() }?.let { a -> AuthorLine(a, copy) }
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(s.name + (if (inLib) " · ✓ Na biblioteca" else "")); if (tag) { Spacer(Modifier.width(6.dp)); NsfwTag() } }

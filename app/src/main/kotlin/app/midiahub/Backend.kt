@@ -83,6 +83,9 @@ interface Backend {
     fun localExists(path: String): Boolean
     fun localPages(path: String): List<Any>
     fun firstLocalImage(path: String): Any?      // primeira IMAGEM de verdade do download (null se for um vídeo ou não houver imagem)
+    fun appDir(): java.io.File? = null                       // pasta de dados do app (guarda o arquivo das notas)
+    fun secretGet(k: String): String? = null                 // cofre criptografado: chaves e logins do MyAnimeList/OMDb
+    fun secretPut(k: String, v: String?) { }
     fun videoFrame(path: String): Any? = null    // quadro do vídeo baixado, guardado como imagem (para itens sem capa)
     fun setCookie(baseUrl: String, cookie: String)
     fun hasCookie(baseUrl: String): Boolean

@@ -134,6 +134,7 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
                     if (selMode) BulkBar(true, chosen.size, {}, { chosen = list.map { it.url }.toSet() }, { chosen = emptySet() },
                         { st.askDownload(eps.filter { it.url in chosen }.map { epItemOf(lib, book, it) }); selMode = false; chosen = emptySet() },
                         { st.askDownload(eps.map { epItemOf(lib, book, it) }) }, { selMode = false; chosen = emptySet() })
+                    RatingsCard(st, book)
                     DescBlock(desc)
                     TagFlow(tags)
                     Row(verticalAlignment = Alignment.CenterVertically) {

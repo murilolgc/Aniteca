@@ -4,6 +4,10 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.20.0",
+        added = listOf("Notas e listas (Ajustes e Perfil): conexão com o MyAnimeList (nota da comunidade, a sua lista e envio da sua nota direto ao MyAnimeList) e com o IMDb (notas da série e dos episódios, Metascore e Rotten Tomatoes). O app reconhece a obra pelo nome (e variações dele), liga ao MyAnimeList e ao IMDb e mostra a nota na capa, na busca e na tela da obra; obras não reconhecidas ficam sem nota"),
+        changed = emptyList(),
+        removed = emptyList()),
     Version("0.19.11",
         added = emptyList(),
         changed = listOf("Mangá: galerias que mostram só parte das páginas (\"View More / View All\", como no HentaiFox) agora vêm completas: o app usa o total de páginas da galeria, confere cada imagem e tenta de novo as que falharem, em vez de parar nas primeiras",

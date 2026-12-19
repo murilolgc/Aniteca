@@ -67,6 +67,7 @@ import java.util.Locale
             Box(Modifier.fillMaxWidth().height(280.dp).background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), Color.Transparent))))
             LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 item { TextButton(onClose) { Text("← Voltar") } }
+                item { OutlinedButton({ st.showRatings = true }, Modifier.fillMaxWidth()) { Text("⭐ Notas e listas · MyAnimeList e IMDb") } }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         Avatar(st, lib, 84.dp)

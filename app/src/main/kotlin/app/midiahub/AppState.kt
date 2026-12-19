@@ -19,6 +19,7 @@ class RecGroup(val source: Source, val reason: String, val hits: List<Hit>)
 private class Pick(val url: String, val title: String, val tags: List<Tag>, val at: Long)
 
 class AppState(val backend: Backend, private val scope: CoroutineScope) {
+    init { Ratings.attach(backend) }
     /** Amizades: pedidos, amigos e o que eles estão vendo/lendo. */
     val fr = FriendsState(backend, scope)
     var alert by mutableStateOf<String?>(null)
@@ -27,6 +28,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     val downloading: Set<String> get() = DownloadCenter.running           // downloads em andamento (rodam em segundo plano, num serviço)
     val dlProgress: Map<String, Float> get() = DownloadCenter.progress    // 0..1 de cada download em andamento (alimenta o botão que enche)
     var loginSource by mutableStateOf<Source?>(null)                      // fonte aberta no navegador para fazer login
+    var showRatings by mutableStateOf(false)                              // tela "Notas e listas" (MyAnimeList e IMDb)
     var showProfile by mutableStateOf(false)                              // tela de perfil aberta
     val feeds = mutableStateMapOf<String, List<Hit>>()                    // Central: novidades da primeira página de cada fonte
     var recs by mutableStateOf<List<RecGroup>>(emptyList())               // Central: recomendações por tags

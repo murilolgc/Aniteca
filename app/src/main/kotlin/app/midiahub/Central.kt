@@ -79,6 +79,10 @@ val LocalAniyomi = staticCompositionLocalOf { false }
     Column(Modifier.width(width).clickable(onClick = onClick)) {
         Box {
             Thumb(model, title, Modifier.fillMaxWidth().aspectRatio(0.7f).clip(RoundedCornerShape(12.dp)))
+            Ratings.badgeFor(title)?.let { b ->
+                Text(b, Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 5.dp, vertical = 1.dp),
+                    color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+            }
             if (ribbon != null) Text(ribbon, Modifier.align(Alignment.TopStart)
                 .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(topStart = 12.dp, bottomEnd = 10.dp)).padding(horizontal = 9.dp, vertical = 3.dp),
                 color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
