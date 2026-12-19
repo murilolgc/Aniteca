@@ -54,10 +54,15 @@ object Names {
         return m.groupValues.drop(1).firstOrNull { it.isNotEmpty() }?.toIntOrNull() ?: 1
     }
 
+    /** Palavras que os sites põem no fim do título ("Naruto - Animes Online", "Todos os Episodios Gratis"): não fazem parte do nome da obra. */
+    private val siteTail = setOf("animes", "online", "gratis", "gratuito", "gratuita", "hd", "todos", "episodios", "episodio", "completo", "completos")
+
     fun base(s: String): String {
         var t = fold(s).replace(brackets, " ")
         t = t.replace(seasonRx, " ").replace(epRx, " ").replace(junkRx, " ")
-        return t.replace(nonAlnum, " ").replace(spaces, " ").trim()
+        var parts = t.replace(nonAlnum, " ").replace(spaces, " ").trim().split(' ')
+        while (parts.size > 1 && parts.last() in siteTail) parts = parts.dropLast(1)
+        return parts.joinToString(" ")
     }
 
     private fun lev(a: String, b: String): Int {
@@ -91,6 +96,9 @@ object Mal {
     private val rnd = java.security.SecureRandom()
     private const val CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
     private fun rand(n: Int): String = (1..n).map { CHARS[rnd.nextInt(CHARS.length)] }.joinToString("")
+
+    /** Último motivo da API oficial ter recusado (Client ID errado, por exemplo). Vazio = está tudo certo. */
+    @Volatile var officialError: String = ""
 
     fun clientId(): String = Ratings.get("mal_client_id").orEmpty().trim()
     fun loggedIn(): Boolean = !Ratings.get("mal_refresh").isNullOrBlank()
@@ -202,17 +210,27 @@ object Mal {
 
     fun search(q: String): List<MalHit> {
         if (clientId().isNotBlank()) {
-            val j = call("GET", "$API/anime?q=${enc(q)}&limit=10&fields=alternative_titles,mean,num_scoring_users,start_season,num_episodes,media_type")
-            val arr = j.optJSONArray("data") ?: return emptyList()
-            return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.optJSONObject("node")?.let { official(it) } }
+            try {
+                val j = call("GET", "$API/anime?q=${enc(q)}&limit=10&fields=alternative_titles,mean,num_scoring_users,start_season,num_episodes,media_type")
+                officialError = ""
+                val arr = j.optJSONArray("data") ?: return emptyList()
+                return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.optJSONObject("node")?.let { official(it) } }
+            } catch (e: java.io.IOException) {
+                officialError = e.message ?: "erro de rede"      // Client ID errado ou API fora do ar: não deixa a biblioteca sem nota, usa o Jikan
+            }
         }
         val arr = jikan("/anime?q=${enc(q)}&limit=10").optJSONArray("data") ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { jikanHit(it) } }
     }
 
     fun byId(id: Long): MalHit? {
-        if (clientId().isNotBlank())
-            return official(call("GET", "$API/anime/$id?fields=alternative_titles,mean,num_scoring_users,start_season,num_episodes,media_type"))
+        if (clientId().isNotBlank()) {
+            try {
+                val h = official(call("GET", "$API/anime/$id?fields=alternative_titles,mean,num_scoring_users,start_season,num_episodes,media_type"))
+                officialError = ""
+                return h
+            } catch (e: java.io.IOException) { officialError = e.message ?: "erro de rede" }
+        }
         return jikan("/anime/$id").optJSONObject("data")?.let { jikanHit(it) }
     }
 
@@ -221,15 +239,27 @@ object Mal {
         val want = Names.base(title)
         if (want.length < 3) return null
         val sn = Names.seasonNo(title)
+        // se o nome inteiro não achar, tenta só o começo dele (os sites escrevem o nome de outro jeito, com subtítulo etc.)
+        val words = want.split(' ')
+        val queries = LinkedHashSet<String>()
+        queries.add(want.take(60))
+        if (words.size > 4) queries.add(words.take(4).joinToString(" "))
+        if (words.size > 2) queries.add(words.take(2).joinToString(" "))
         var top: MalHit? = null; var topS = 0.0
-        for (h in search(want.take(60))) {
-            var s = 0.0
-            for (t in h.titles) s = maxOf(s, Names.sim(want, Names.base(t)))
-            val hs = h.titles.maxOfOrNull { Names.seasonNo(it) } ?: 1
-            s += if (sn == hs) 0.04 else if (sn > 1 || hs > 1) -0.12 else 0.0
-            if (s > topS) { topS = s; top = h }
+        var first = true
+        for (q in queries) {
+            if (!first) Thread.sleep(600)      // o Jikan aceita poucos pedidos por segundo
+            first = false
+            for (h in search(q)) {
+                var s = 0.0
+                for (t in h.titles) s = maxOf(s, Names.sim(want, Names.base(t)))
+                val hs = h.titles.maxOfOrNull { Names.seasonNo(it) } ?: 1
+                s += if (sn == hs) 0.04 else if (sn > 1 || hs > 1) -0.12 else 0.0
+                if (s > topS) { topS = s; top = h }
+            }
+            if (topS >= 0.88) break
         }
-        return if (topS >= 0.88) top else null
+        return if (topS >= 0.85) top else null
     }
 
     // ---- precisa de login ----
@@ -306,6 +336,12 @@ object Ratings {
     var hasOmdb by mutableStateOf(false)
     var message by mutableStateOf("")
     var pending by mutableStateOf(0)
+    // diagnóstico mostrado em Notas e listas: por que nenhuma obra foi reconhecida
+    var tried by mutableStateOf(0)
+    var missed by mutableStateOf(0)
+    var lastError by mutableStateOf("")
+    var lastMiss by mutableStateOf("")
+    var testResult by mutableStateOf("")
     private val requested = HashSet<String>()
     private val queue = Channel<Item>(Channel.UNLIMITED)
     private val gate = Mutex()
@@ -353,6 +389,11 @@ object Ratings {
             if (!f.exists()) return
             val j = JSONObject(f.readText())
             for (k in j.keys()) map[k] = fromJson(j.getJSONObject(k))
+            // a comparação de nomes foi melhorada (v2): as obras que ficaram "sem nota" antes são procuradas de novo
+            if (get("ratings_ver") != "2") {
+                for ((k, v) in map.toMap()) if (v.malId == 0L && v.imdbId.isEmpty()) map[k] = v.copy(checked = 0)
+                put("ratings_ver", "2"); saveSoon()
+            }
             reindex()
         } catch (e: Exception) { }
     }
@@ -421,8 +462,28 @@ object Ratings {
         if (requested.add(item.pageUrl)) { pending++; queue.trySend(item) }
     }
 
-    fun requestAll(items: List<Item>) {
-        for (i in items) if (i.kind == Kind.VIDEO && !fresh(map[i.pageUrl]) && requested.add(i.pageUrl)) { pending++; queue.trySend(i) }
+    /** [retryMisses]: procura de novo também as obras que já tinham sido tentadas e não foram reconhecidas. */
+    fun requestAll(items: List<Item>, retryMisses: Boolean = false) {
+        for (i in items) {
+            if (i.kind != Kind.VIDEO) continue
+            val r = map[i.pageUrl]
+            if (retryMisses && r != null && r.malId == 0L && r.imdbId.isEmpty()) { map[i.pageUrl] = r.copy(checked = 0); requested.remove(i.pageUrl) }
+            if (!fresh(map[i.pageUrl]) && requested.add(i.pageUrl)) { pending++; queue.trySend(i) }
+        }
+    }
+
+    /** Teste da internet com o MyAnimeList: busca um anime conhecido e diz de onde veio a resposta (API oficial ou Jikan) ou o erro. */
+    fun testConnection() {
+        testResult = "Testando…"
+        launch {
+            testResult = try {
+                val hits = Mal.search("Komi san")
+                val via = if (Mal.clientId().isNotBlank() && Mal.officialError.isBlank()) "API oficial" else "Jikan"
+                val warn = if (Mal.officialError.isNotBlank()) " A API oficial recusou (${Mal.officialError}); confira o Client ID." else ""
+                if (hits.isEmpty()) "Conectou pelo $via, mas a busca voltou vazia.$warn"
+                else "Conectou pelo $via: achei «${hits.first().titles.firstOrNull().orEmpty()}» (nota ${hits.first().mean}).$warn"
+            } catch (e: Exception) { "Não consegui conectar: ${e.message ?: e.javaClass.simpleName}" }
+        }
     }
 
     fun relink(item: Item) { requested.remove(item.pageUrl); launch { try { link(item, true) } catch (e: Exception) { message = "Não consegui atualizar agora: ${e.message}" } } }
@@ -436,8 +497,11 @@ object Ratings {
             try {
                 val r = withContext(Dispatchers.IO) { lookup(item, old) }
                 store(item.pageUrl, r)
+                tried++
+                if (r.malId == 0L && r.imdbId.isEmpty()) { missed++; lastMiss = item.title } else lastError = ""
             } catch (e: Exception) {
                 requested.remove(item.pageUrl)   // falha de rede ou limite: tenta de novo mais tarde, sem marcar como "não reconhecida"
+                lastError = (e.message ?: e.javaClass.simpleName) + " (obra: " + item.title.take(40) + ")"
                 if (force) throw e
             } finally { busy.remove(item.pageUrl) }
             delay(throttle())

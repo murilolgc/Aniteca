@@ -1,5 +1,10 @@
-Aniteca 0.20.0
+Aniteca 0.20.1
 
+- Novo: animes com mais de uma temporada mostram uma divisória "Temporada 1", "Temporada 2"... na lista de episódios (nos dois temas); antes só a primeira temporada aparecia.
+- Novo: em Notas e listas, "Testar conexão" e um resumo do que foi procurado/não reconhecido (com o último erro), e um passo a passo mais curto para entrar no MyAnimeList.
+- Melhoria: o MyAnimeList volta a reconhecer obras mesmo quando o Client ID está errado (usa o Jikan), ignora "Animes Online" no fim do nome, tenta mais de uma busca por nome e procura de novo as obras que tinham ficado sem nota.
+
+Da 0.20.0:
 - Novo: Notas e listas (Ajustes e Perfil). Conecte o MyAnimeList (nota da comunidade, sua lista, enviar a sua nota) e o IMDb (série, episódios, crítica). O app reconhece a obra pelo nome e mostra a nota na capa, na busca e na tela da obra.
 
 Da 0.19.11:

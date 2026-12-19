@@ -68,7 +68,23 @@ data class Hit(val title: String, val pageUrl: String, val thumb: String?, val a
 /** Endereço de vídeo achado pelo "modo compatível", com o Referer e o cookie com que a página o pediu. */
 data class Sniffed(val url: String, val referer: String, val cookie: String)
 /** Episódio/capítulo achado dentro da página de uma série. */
-data class Episode(val title: String, val url: String, val number: Double?)
+/** [season]: número da temporada quando a página divide a série em temporadas (0 = sem divisão). O número do episódio recomeça em cada temporada. */
+data class Episode(val title: String, val url: String, val number: Double?, val season: Int = 0)
+
+/** Nome do episódio para itens, downloads e botões: com mais de uma temporada, "T2 Episodio 1" não se confunde com o "Episodio 1" da temporada 1. */
+fun epName(e: Episode): String = if (e.season > 0) "T${e.season} " + e.title else e.title
+
+/** Linha da lista de episódios: o início de uma temporada (divisória) ou um episódio. */
+sealed class EpRow { class Season(val n: Int, val count: Int) : EpRow(); class Ep(val e: Episode) : EpRow() }
+
+/** Coloca uma divisória antes do primeiro episódio de cada temporada (na ordem em que a lista já está). Sem temporadas, devolve só os episódios. */
+fun epRows(list: List<Episode>): List<EpRow> {
+    if (list.none { it.season > 0 }) return list.map { EpRow.Ep(it) }
+    val counts = list.groupingBy { it.season }.eachCount()
+    val out = ArrayList<EpRow>(); var cur = -1
+    for (e in list) { if (e.season != cur) { cur = e.season; out.add(EpRow.Season(cur, counts[cur] ?: 0)) }; out.add(EpRow.Ep(e)) }
+    return out
+}
 /** Resultado da análise dos primeiros resultados de um site: tipo provável e se parece adulto. */
 data class Analysis(val kind: Kind?, val adult: Boolean)
 

@@ -28,7 +28,7 @@ object Covers {
     /** A primeira imagem depois da capa: 2ª imagem do primeiro capítulo (ou da própria página, se ela já é um capítulo). */
     private fun comicImage(ref: String, cookie: String): String? {
         val eps = try { Net.episodes(ref, cookie, loose = true) } catch (e: Exception) { emptyList() }
-        val first = eps.minWithOrNull(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+        val first = eps.minWithOrNull(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
         val chapter = if (eps.size >= 2 && first != null) first.url else ref
         val pages = try { Net.resolvePages(chapter, cookie) } catch (e: Exception) { emptyList() }
         val pick = if (pages.size >= 3) pages[1] else pages.firstOrNull()

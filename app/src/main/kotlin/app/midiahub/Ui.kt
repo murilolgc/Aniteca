@@ -784,8 +784,8 @@ private fun DrawScope.drawPhoneIcon() {
         val comicMode = !useWeb && pages.size >= 2 && cands.isEmpty() && parent == null && item.kind == Kind.COMIC
         val detailMode = (seriesMode || comicMode) && !full
         val openEp: (Episode) -> Unit = { e ->
-            childLabel = e.title
-            child = lib.items.firstOrNull { it.pageUrl == e.url } ?: Item(e.url, item.sourceUrl, item.title + " · " + e.title, item.thumb, item.kind, item.adult, epOf = item.pageUrl)
+            childLabel = epName(e)
+            child = lib.items.firstOrNull { it.pageUrl == e.url } ?: Item(e.url, item.sourceUrl, item.title + " · " + epName(e), item.thumb, item.kind, item.adult, epOf = item.pageUrl)
         }
         val reading = pages.isNotEmpty() && cands.isEmpty() && !useWeb && !detailMode   // lendo páginas: o topo (Fechar/Página) sai da frente; o botão voltar do celular volta
         if (!full) {

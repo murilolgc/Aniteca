@@ -45,9 +45,10 @@ import androidx.compose.foundation.background
     val count = if (eps.isNotEmpty()) eps.size else if (pages.isNotEmpty()) 1 else 0
     val noun = if (video) "episódio" else "capítulo"
     val list = if (sortDesc) eps.reversed() else eps
+    val rows = epRows(list)      // com temporadas: uma divisória antes do primeiro episódio de cada uma
     val srcName = lib.sources.firstOrNull { it.baseUrl == book.sourceUrl }?.name ?: ""
     val idx = remember(eps) { eps.mapIndexed { i, e -> e.url to i }.toMap() }
-    fun epItem(e: Episode): Item = itemBy[e.url] ?: Item(e.url, book.sourceUrl, book.title + " · " + e.title, book.thumb, book.kind, book.adult, categories = book.categories, epOf = book.pageUrl)
+    fun epItem(e: Episode): Item = itemBy[e.url] ?: Item(e.url, book.sourceUrl, book.title + " · " + epName(e), book.thumb, book.kind, book.adult, categories = book.categories, epOf = book.pageUrl)
 
     Box(Modifier.fillMaxSize()) {
         TintBackdrop(book.thumb)
@@ -116,7 +117,10 @@ import androidx.compose.foundation.background
                     if (resume?.done == true) Text("✓", color = MaterialTheme.colorScheme.primary, fontSize = 22.sp)
                 }
             }
-            items(list, key = { it.url }) { e ->
+            items(rows, key = { r -> when (r) { is EpRow.Season -> "season|" + r.n; is EpRow.Ep -> r.e.url } }) { r ->
+              if (r is EpRow.Season) SeasonDividerAniyomi(r.n, r.count)
+              else {
+                val e = (r as EpRow.Ep).e
                 val epi = epItem(e)
                 val prog = progBy[e.url]
                 val stt = prog?.let { statusOf(it, book.kind) }
@@ -136,11 +140,23 @@ import androidx.compose.foundation.background
                     }
                     DownloadButton(st, epi)
                 }
+              }
             }
         }
         ExtendedFloatingActionButton(onClick = { if (eps.isNotEmpty()) nextEp?.let { open(it) } else if (pages.isNotEmpty()) reading = true },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).navigationBarsPadding()) {
             Text("▶  " + (if (started) "Continuar" else "Iniciar"), fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Divisória de temporada no tema Aniteca (estilo Aniyomi): faixa lisa com linha fina em cima, o nome em negrito e a contagem à direita, sem cor de destaque. */
+@Composable private fun SeasonDividerAniyomi(n: Int, count: Int) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Temporada $n", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Text("$count " + (if (count == 1) "episódio" else "episódios"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

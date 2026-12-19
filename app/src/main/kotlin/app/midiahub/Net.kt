@@ -1087,7 +1087,7 @@ object Net {
         }
         val head = scan(pageUrl)
         for (l in expandLinks(head, pageUrl)) { if (l in visited) continue; try { scan(l) } catch (e: Exception) { } }
-        return all.values.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+        return all.values.sortedWith(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
     }
 
     private val issueRx = Regex("(?:^|[^a-z])(?:issues?|edi[cç][aã]o)[\\s._#:/-]*0*\\d+", RegexOption.IGNORE_CASE)
@@ -1162,9 +1162,55 @@ object Net {
             epRx.find(t)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                 ?: epRx.find(h)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
                 ?: tailRx.find(h.substringBefore('?'))?.groupValues?.get(1)?.toDoubleOrNull()
+        seasonSplit(clean, cands, pageUrl) { t, h -> num(t, h) }?.let { return it }
         val eps = main.map { a -> val t = a.text().trim(); val h = a.absUrl("href"); Episode(t, h, num(t, h)) }.distinctBy { it.url }
         if (eps.size < 2) return if (loose) looseChapters(clean, pageUrl) else emptyList()
         return eps.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+    }
+
+    private val seasonHeadRx = listOf(
+        Regex("""^(?:\d{1,2}\s+)?(?:temporada|season)\s*0*(\d{1,2})$""", RegexOption.IGNORE_CASE),
+        Regex("""^0*(\d{1,2})\s*(?:ª|º|a|o)?\s*temporada$""", RegexOption.IGNORE_CASE),
+        Regex("""^0*(\d{1,2})(?:st|nd|rd|th)\s+season$""", RegexOption.IGNORE_CASE))
+
+    /** "Temporada 2", "1 Temporada 1", "Season 2", "2ª temporada", "2nd season" (só o título curto da divisão) -> número da temporada. */
+    private fun seasonOfHeading(text: String): Int? {
+        val t = text.trim().trimEnd(':', '-', '.', ' ')
+        if (t.isEmpty() || t.length > 24) return null
+        for (rx in seasonHeadRx) rx.find(t)?.let { m -> return m.groupValues[1].toIntOrNull()?.takeIf { it in 1..99 } }
+        return null
+    }
+
+    /**
+     * Páginas que dividem a série em temporadas (uma lista de episódios embaixo de cada "Temporada N"): o número do episódio recomeça em cada
+     * temporada, e o agrupamento de sempre pegava só a primeira lista. Aqui a página é lida na ordem em que aparece: cada episódio fica na
+     * última temporada citada antes dele. Devolve null quando não há pelo menos duas temporadas com episódios (aí vale o jeito de sempre).
+     */
+    private fun seasonSplit(clean: Document, cands: List<Element>, pageUrl: String, num: (String, String) -> Double?): List<Episode>? {
+        val isCand = HashSet<Element>(cands)
+        val seasonOf = HashMap<Element, Int>()
+        var cur = 0
+        for (e in clean.allElements) {
+            if (e in isCand) { if (cur > 0) seasonOf[e] = cur; continue }
+            if (e.tagName() == "a") continue
+            val own = e.ownText()
+            if (own.isBlank()) continue
+            seasonOfHeading(own)?.let { cur = it }
+        }
+        val counts = HashMap<Int, Int>()
+        for (a in cands) seasonOf[a]?.let { counts[it] = (counts[it] ?: 0) + 1 }
+        val valid = counts.filter { it.value >= 2 }.keys
+        if (valid.size < 2) return null
+        var use = cands.filter { seasonOf[it] in valid }
+        // só os links da própria série: o endereço dos episódios costuma trazer o nome da série (evita pegar "últimos episódios" de outras)
+        val slug = pageUrl.substringBefore('?').trimEnd('/').substringAfterLast('/').lowercase()
+        if (slug.length >= 5) {
+            val same = use.filter { it.absUrl("href").lowercase().contains(slug) }
+            if (same.size * 2 >= use.size && same.mapNotNull { seasonOf[it] }.toSet().size >= 2) use = same
+        }
+        return use.map { a -> val t = a.text().trim(); val h = a.absUrl("href"); Episode(t, h, num(t, h), seasonOf[a] ?: 0) }
+            .distinctBy { it.url }
+            .sortedWith(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
     }
 
     // ---------- análise do site: tipo e conteúdo adulto pelos primeiros resultados ----------

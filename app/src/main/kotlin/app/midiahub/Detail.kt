@@ -25,7 +25,7 @@ import coil3.compose.AsyncImage
 /** Item de um episódio/capítulo: o da biblioteca (se já estiver lá) ou um novo, com o nome "Série · Episódio". */
 fun epItemOf(lib: Library, parent: Item, e: Episode): Item =
     lib.items.firstOrNull { it.pageUrl == e.url }
-        ?: Item(e.url, parent.sourceUrl, parent.title + " · " + e.title, parent.thumb, parent.kind, parent.adult, categories = parent.categories, epOf = parent.pageUrl)
+        ?: Item(e.url, parent.sourceUrl, parent.title + " · " + epName(e), parent.thumb, parent.kind, parent.adult, categories = parent.categories, epOf = parent.pageUrl)
 
 /** "Episódio 12" detectado pelo app (do número que o site dá ou do que está no título/endereço), para aparecer embaixo do nome. */
 fun epLabel(e: Episode, word: String = "Episódio"): String? {
@@ -101,6 +101,7 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
     var chosen by remember { mutableStateOf(setOf<String>()) }
     PlatformBackHandler(selMode) { selMode = false; chosen = emptySet() }
     val list = if (sortDesc) eps.reversed() else eps
+    val rows = epRows(list)      // com temporadas: uma divisória antes do primeiro episódio de cada uma
     val idx = remember(eps) { eps.mapIndexed { i, e -> e.url to i }.toMap() }
     val seen = eps.mapNotNull { e -> lib.progress.firstOrNull { it.pageUrl == e.url }?.let { e to it } }
     val last = seen.maxByOrNull { it.second.updatedMs }
@@ -125,7 +126,7 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
                         if (newFrom >= 0 && eps.size > newFrom) NewRibbon()
                     }
                     Button({ nextEp?.let { open(it) } }, Modifier.fillMaxWidth().height(50.dp), enabled = nextEp != null, shape = RoundedCornerShape(28.dp)) {
-                        Text("▶  " + (if (last != null) "Continuar" else "Começar") + (nextEp?.let { " · " + it.title } ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("▶  " + (if (last != null) "Continuar" else "Começar") + (nextEp?.let { " · " + epName(it) } ?: ""), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         FavLibTiles(st, lib, book)
@@ -143,7 +144,10 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
                     }
                 }
             }
-            items(list, key = { it.url }) { e ->
+            items(rows, key = { r -> when (r) { is EpRow.Season -> "season|" + r.n; is EpRow.Ep -> r.e.url } }) { r ->
+              if (r is EpRow.Season) SeasonDividerNeo(r.n, r.count)
+              else {
+                val e = (r as EpRow.Ep).e
                 val epi = epItemOf(lib, book, e)
                 val prog = lib.progress.firstOrNull { it.pageUrl == e.url }
                 val stt = prog?.let { statusOf(it, book.kind) }
@@ -166,12 +170,23 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
                     }
                     DownloadButton(st, epi)
                 }
+              }
             }
         }
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             RoundIconButton("←") { onBack() }
             RoundIconButton("🌐") { onWeb() }
         }
+    }
+}
+
+/** Divisória de temporada no tema Aniteca Neo: o título na cor de destaque (como o "Episódios" desta tela), uma linha e a contagem. */
+@Composable private fun SeasonDividerNeo(n: Int, count: Int) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Temporada $n", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        HorizontalDivider(Modifier.weight(1f), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+        Text("$count " + (if (count == 1) "episódio" else "episódios"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

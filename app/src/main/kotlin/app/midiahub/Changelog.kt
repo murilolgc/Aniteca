@@ -4,6 +4,11 @@ class Version(val name: String, val added: List<String>, val changed: List<Strin
 
 /** Histórico de versões (a mais nova primeiro). */
 val CHANGELOG: List<Version> = listOf(
+    Version("0.20.1",
+        added = listOf("Animes com mais de uma temporada: a lista de episódios ganha uma divisória \"Temporada 1\", \"Temporada 2\"... nos dois temas (Aniteca e Aniteca Neo), cada uma no estilo do tema; os episódios das temporadas seguintes passam a aparecer e não se misturam com os da primeira",
+            "Notas e listas: botão \"Testar conexão\", contagem de animes procurados e sem correspondência, o último erro e o último nome não reconhecido, para achar o motivo quando nenhuma obra é reconhecida; passo a passo mais curto para entrar no MyAnimeList, com botões para abrir o site e copiar o endereço de retorno"),
+        changed = listOf("MyAnimeList: se a API oficial recusar (Client ID errado, por exemplo), o app usa o Jikan em vez de ficar sem nota; a comparação de nomes ignora palavras de site no fim do título (\"Animes Online\"), tenta mais de uma busca por nome e as obras que ficaram sem nota antes são procuradas de novo"),
+        removed = emptyList()),
     Version("0.20.0",
         added = listOf("Notas e listas (Ajustes e Perfil): conexão com o MyAnimeList (nota da comunidade, a sua lista e envio da sua nota direto ao MyAnimeList) e com o IMDb (notas da série e dos episódios, Metascore e Rotten Tomatoes). O app reconhece a obra pelo nome (e variações dele), liga ao MyAnimeList e ao IMDb e mostra a nota na capa, na busca e na tela da obra; obras não reconhecidas ficam sem nota"),
         changed = emptyList(),

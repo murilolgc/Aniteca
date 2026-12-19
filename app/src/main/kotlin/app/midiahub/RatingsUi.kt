@@ -93,9 +93,23 @@ private fun openLink(ctx: android.content.Context, url: String) {
                         TextButton({ Mal.logout(); Ratings.message = "MyAnimeList desconectado." }) { Text("Sair") }
                     }
                 }
-                Text("Como obter o Client ID: entre em myanimelist.net/apiconfig e toque em Create ID. Em App Type escolha \"other\" e em App Redirect URL escreva " +
-                    "aniteca://mal . Depois copie o Client ID para cá. Sem Client ID, a nota pública vem do Jikan (espelho do MyAnimeList).",
+                Text("Entrar na sua conta é opcional: sem isso as notas da comunidade já funcionam (vêm do Jikan, espelho do MyAnimeList). Para entrar:\n" +
+                    "1. Toque em \"Abrir o site do MyAnimeList\" e entre na sua conta.\n" +
+                    "2. Toque em Create ID.\n" +
+                    "3. Em App Type escolha other. Em App Redirect URL cole aniteca://mal (botão \"Copiar aniteca://mal\"). Os outros campos aceitam qualquer texto.\n" +
+                    "4. Copie o Client ID que aparecer e cole no campo acima.\n" +
+                    "5. Toque em Salvar e depois em Entrar.",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton({ openLink(ctx, "https://myanimelist.net/apiconfig") }) { Text("Abrir o site do MyAnimeList") }
+                    OutlinedButton({
+                        try {
+                            val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("aniteca", Mal.REDIRECT))
+                            Ratings.message = "Copiado: ${Mal.REDIRECT}"
+                        } catch (e: Exception) { Ratings.message = "Não consegui copiar. Escreva: ${Mal.REDIRECT}" }
+                    }) { Text("Copiar aniteca://mal") }
+                }
             } }
         }
 
@@ -120,11 +134,23 @@ private fun openLink(ctx: android.content.Context, url: String) {
                 Text("Reconhecidas: $malN no MyAnimeList · $imdbN no IMDb" + (if (Ratings.pending > 0) " · ${Ratings.pending} na fila" else ""), style = MaterialTheme.typography.bodyMedium)
                 Text("O app compara o nome (e as variações dele) com o MyAnimeList e o IMDb. Obras que não forem reconhecidas ficam sem nota.",
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val animes = lib.items.count { it.kind == Kind.VIDEO }
+                Text("Animes na biblioteca: $animes · procurados agora: ${Ratings.tried} · sem correspondência: ${Ratings.missed}", style = MaterialTheme.typography.labelMedium)
+                if (animes == 0 && lib.items.isNotEmpty()) Text("Nenhum item da biblioteca está como Anime (só Anime recebe nota). Se os seus animes aparecem como Mangá, mude o tipo da fonte em Ajustes → Fontes.",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                if (Ratings.lastError.isNotBlank()) Text("Último erro: ${Ratings.lastError}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                if (Ratings.lastMiss.isNotBlank()) Text("Última sem correspondência: ${Ratings.lastMiss}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (Mal.officialError.isNotBlank()) Text("A API oficial do MyAnimeList recusou (${Mal.officialError}). Confira o Client ID; enquanto isso o app usa o Jikan.",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Text("Procurar notas automaticamente", Modifier.weight(1f))
                     Switch(Ratings.autoOn, { Ratings.setAuto(it) })
                 }
-                Button({ Ratings.requestAll(lib.items); Ratings.message = "Procurando as notas da biblioteca em segundo plano." }) { Text("Vincular a biblioteca agora") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ Ratings.requestAll(lib.items, true); Ratings.message = "Procurando as notas da biblioteca em segundo plano." }) { Text("Vincular a biblioteca agora") }
+                    OutlinedButton({ Ratings.testConnection() }) { Text("Testar conexão") }
+                }
+                if (Ratings.testResult.isNotBlank()) Text(Ratings.testResult, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             } }
         }
     }
