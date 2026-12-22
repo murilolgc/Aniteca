@@ -41,7 +41,7 @@ fun Item.hasNew() = baseCount > 0 && liveCount > baseCount
 /** Onde você parou: minuto (vídeo) ou página (quadrinho), duração/total, se terminou, e a série/episódio a que pertence. */
 @Serializable data class Progress(val pageUrl: String, val positionMs: Long = 0, val pageIndex: Int = 0, val updatedMs: Long = 0,
     val durationMs: Long = 0, val total: Int = 0, val done: Boolean = false, val parent: String = "", val label: String = "")
-@Serializable data class Settings(val showAdult: Boolean = false, val autoDetect: Boolean = true, val gridView: Boolean = true, val adultOnStart: String = "HIDE", val filterByName: Boolean = true, val libraryGrid: Boolean = true, val librarySort: String = "LAST_SEEN", val guardStrict: Boolean = false,
+@Serializable data class Settings(val scanVer: Int = 0, val showAdult: Boolean = false, val autoDetect: Boolean = true, val gridView: Boolean = true, val adultOnStart: String = "HIDE", val filterByName: Boolean = true, val libraryGrid: Boolean = true, val librarySort: String = "LAST_SEEN", val guardStrict: Boolean = false,
     val libraryDl: String = "ALL",
     val searchAuthor: Boolean = true,   // a busca também procura pelo autor
     val groupSimilar: Boolean = false,
@@ -126,16 +126,23 @@ fun isDirectImage(u: String) = Regex(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$", Re
 
 /** Dica do tipo pelo nome do site (animesonlinecc.to = vídeo; mangalivre = quadrinho). Se o nome servir para os dois ou para nenhum, null. */
 fun hostKind(url: String): Kind? {
+    Engines.kindOfSite(url)?.let { return it }   // sites conhecidos (perfis e catálogo dos repositórios do Aniyomi: todos de anime)
     val h = url.substringAfter("://").substringBefore("/").lowercase()
     val v = Regex("anime|donghua|dorama|filme|assistir|flix|goyabu|animefire|betteranime|hinata").containsMatchIn(h)
     val c = Regex("manga|manhwa|manhua|hqs?now|hqs\\b|comic|scan|webtoon|toon|leitor").containsMatchIn(h)
     return if (v && !c) Kind.VIDEO else if (c && !v) Kind.COMIC else null
 }
 /** Tipo que vale para um resultado: o do próprio resultado; senão o da fonte (corrigido se o nome do site deixa claro que é de anime). */
-fun effKind(s: Source, h: Hit): Kind = (h.kind ?: if (s.kind == Kind.COMIC && hostKind(s.baseUrl) == Kind.VIDEO) Kind.VIDEO else s.kind).noImage()
+fun effKind(s: Source, h: Hit): Kind {
+    h.kind?.let { return it.noImage() }
+    val known = hostKind(s.baseUrl)
+    if (known != null && s.kindList.size <= 1) return known.noImage()      // site conhecido com um tipo só: o site manda, mesmo que a fonte tenha sido salva errada
+    if (s.kindList.size > 1) Engines.kindOfUrl(h.pageUrl, s)?.let { return it.noImage() }   // fonte com anime E mangá: o endereço do item decide
+    return (if (s.kind == Kind.COMIC && known == Kind.VIDEO) Kind.VIDEO else s.kind).noImage()
+}
 
-/** A parte de Imagens foi removida do app: o valor IMAGE só existe para ler dados antigos e vira quadrinho. */
-fun Kind.noImage(): Kind = if (this == Kind.IMAGE) Kind.COMIC else this
+/** Imagens só existem na conta liberada (veja [Gate]); nas outras, o valor IMAGE vira quadrinho. */
+fun Kind.noImage(): Kind = if (this == Kind.IMAGE && !Gate.images) Kind.COMIC else this
 /** Todos os tipos da fonte (o principal primeiro). */
 val Source.kindList: List<Kind> get() = (listOf(kind) + extraKinds).map { it.noImage() }.distinct()
 fun Source.has(k: Kind): Boolean = k in kindList
@@ -168,4 +175,34 @@ fun Library.assignCatKinds(): Library {
         val ks = kindsOf[c.name]
         if (c.kind == null && ks != null && ks.size == 1) { changed = true; c.copy(kind = ks.first()) } else c }
     return if (changed) copy(categories = out) else this
+}
+
+/** Versão da "releitura" da biblioteca: quando sobe, o app relê fontes e itens uma vez depois da atualização. */
+const val SCAN_VER = 2
+
+/**
+ * Releitura da biblioteca após a atualização: corrige o tipo (anime/mangá/imagem) e o +18 das fontes pelo catálogo dos repositórios do Aniyomi
+ * e pelos perfis dos sites; corrige o tipo dos itens pelo da fonte (ou pelo endereço, se a fonte tem mais de um tipo);
+ * e zera a última checagem para o app contar de novo episódios/capítulos/páginas e buscar de novo as capas que faltam.
+ */
+fun Library.reanalyze(): Library {
+    val srcs = sources.map { s ->
+        var n = s
+        val k = Engines.kindOfSite(s.baseUrl)?.noImage()
+        if (k != null && s.kindList.size <= 1 && s.kind.noImage() != k) n = n.copy(kind = k, extraKinds = emptyList())
+        if (Engines.adultSite(s.baseUrl) && !n.adult) n = n.copy(adult = true)
+        n
+    }
+    val bySrc = srcs.associateBy { it.baseUrl }
+    val its = items.map { i ->
+        val s = bySrc[i.sourceUrl]
+        var k = i.kind
+        if (s != null) {
+            val kl = s.kindList
+            if (kl.size == 1) k = kl[0]
+            else Engines.kindOfUrl(i.pageUrl, s)?.noImage()?.let { if (it in kl) k = it }
+        }
+        i.copy(kind = k, checkedMs = 0, coverTry = 0, dead = false)
+    }
+    return copy(sources = srcs, items = its, settings = settings.copy(scanVer = SCAN_VER))
 }

@@ -55,17 +55,17 @@ import kotlin.math.roundToInt
 /** Biblioteca (um botão só embaixo): botões de Animes e Mangás no topo; categorias e filtros recolhidos. */
 @Composable fun LibraryScreen(st: AppState, lib: Library, cl: Map<String, String>) {
     if (LocalAniyomi.current) { AniyomiLibraryScreen(st, lib, cl); return }   // tema "Aniteca": biblioteca no estilo do Aniyomi
-    val type = lib.settings.libraryType.coerceIn(0, 1)
+    val type = lib.settings.libraryType.coerceIn(0, activeKinds().lastIndex)
     var filters by remember { mutableStateOf(false) }
     var libQ by remember { mutableStateOf("") }; var searching by remember { mutableStateOf(false) }   // só o 🔎 no topo; a barra abre ao tocar (como no tema Aniteca)
-    val libPool = remember(lib.items, type) { lib.items.filter { lib.visible(it) && it.kind == listOf(Kind.VIDEO, Kind.COMIC)[type] }
+    val libPool = remember(lib.items, type) { lib.items.filter { lib.visible(it) && it.kind == activeKinds()[type] }
         .flatMap { listOf(it.title, it.author) }.filter { it.isNotBlank() }.distinct() }
     LaunchedEffect(Unit) { st.checkNew() }   // olha se há episódios/páginas novos (aos poucos, sem travar)
     val selected = remember { mutableStateListOf<String>() }
     var visible by remember { mutableStateOf(emptyList<String>()) }
     LaunchedEffect(type) { selected.clear() }
     PlatformBackHandler(selected.isNotEmpty() || searching) { if (selected.isNotEmpty()) selected.clear() else { searching = false; libQ = "" } }
-    val kindNow = listOf(Kind.VIDEO, Kind.COMIC)[type]
+    val kindNow = activeKinds()[type]
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         if (selected.isNotEmpty()) SelectionHeader(selected, visible)
@@ -76,7 +76,7 @@ import kotlin.math.roundToInt
         }
         else Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.aniteca_logo), "Aniteca", Modifier.size(38.dp))
-            listOf("Animes", "Mangás").forEachIndexed { i, t ->
+            activeKinds().map { kindTitle(it) }.forEachIndexed { i, t ->
                 if (type == i) Button({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
                 else OutlinedButton({ st.setLibType(i) }, Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) { Text(t, maxLines = 1) }
             }

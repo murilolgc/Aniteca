@@ -174,7 +174,7 @@ import kotlin.math.roundToInt
         // barra de pesquisa: sempre no topo
         Column(Modifier.onSizeChanged { pinnedPx = it.height.toFloat() }.background(MaterialTheme.colorScheme.background)) {
             if (expanded == null) Row(Modifier.fillMaxWidth().horizontalScroll(typeScroll), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                listOf(Kind.VIDEO, Kind.COMIC).forEach { k ->
+                activeKinds().forEach { k ->
                     Chip(kind == k, kindLabel(k)) { if (kind != k) { kind = k; st.closeExpanded(); if (q.isNotBlank()) go() } }
                 }
             }

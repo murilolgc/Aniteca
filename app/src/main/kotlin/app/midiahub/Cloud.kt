@@ -23,7 +23,7 @@ class Cloud(private val secrets: SecretStore) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private var access: String? get() = secrets.get("access"); set(v) = secrets.put("access", v)
     private var refreshTok: String? get() = secrets.get("refresh"); set(v) = secrets.put("refresh", v)
-    var email: String? get() = secrets.get("email"); private set(v) = secrets.put("email", v)
+    var email: String? get() = secrets.get("email"); private set(v) { secrets.put("email", v); Gate.setEmail(v) }
     var nick: String? get() = secrets.get("nick"); private set(v) = secrets.put("nick", v)
     fun loggedIn() = access != null
     fun logout() { access = null; refreshTok = null; email = null; nick = null }

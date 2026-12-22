@@ -1,3 +1,12 @@
+Aniteca 0.21.0
+
+- Novo: o app lê os três repositórios de extensões do Aniyomi: todos os sites deles são reconhecidos como Anime (resolve links de animes lidos como mangá) e cada site conhecido tem o seu modelo de busca, seletores e paginação.
+- Novo: motores próprios para sites montados por JavaScript (galerias e sites de imagens): busca por tag/artista/série, páginas "Ver mais" e leitura da imagem inteira, nunca da miniatura.
+- Novo: Imagens (aba, busca, biblioteca, categorias e downloads) voltam, só para a conta liberada.
+- Correção: recomendações da Central usam o tipo do que você viu (anime recomenda anime) e entram na biblioteca com o tipo certo.
+- Melhoria: busca testa mais modelos de site (WordPress, Madara, DLE etc.) e galerias de miniaturas agora trocam "-300x200" e "12t.jpg" pela imagem inteira.
+- Melhoria: ao abrir esta versão, a biblioteca é relida uma vez (tipo, +18, capas e novidades).
+
 Aniteca 0.20.1
 
 - Novo: animes com mais de uma temporada mostram uma divisória "Temporada 1", "Temporada 2"... na lista de episódios (nos dois temas); antes só a primeira temporada aparecia.

@@ -135,9 +135,12 @@ object Net {
         // 4) padrões comuns
         listOf("/?s={q}", "/search?q={q}", "/search/{q}", "/?search={q}", "/busca?q={q}", "/pesquisa?q={q}", "/search?keyword={q}",
             "/?q={q}", "/search.php?q={q}", "/search?query={q}", "/?keyword={q}").forEach { out += origin + it }
-        return out.toList()
+        Engines.searchTemplates(origin).reversed().forEach { t -> out.remove(t); }   // modelos do perfil do site vão para a frente
+        val front = Engines.searchTemplates(origin)
+        return (front.take(profileCount(origin)) + out.toList() + front.drop(profileCount(origin))).distinct()
     }
 
+    private fun profileCount(origin: String) = Engines.profile(origin)?.search?.size ?: 0
     fun discoverSearch(base: String, cookie: String): String? = try { if (Social.handles(base)) Social.searchTemplate(base) else discoverSearchTemplates(base, cookie).firstOrNull() } catch (e: Exception) { null }
 
     /**
@@ -304,8 +307,13 @@ object Net {
 
     fun page(url: String, cookie: String): PageResult {
         Social.page(url)?.let { return it }   // Reddit, X e TikTok têm leitor próprio
+        Engines.page(url)?.let { return it }  // Hitomi e Nozomi (sites montados por JavaScript) têm motor próprio
         val d = html(url, cookie)
-        return PageResult(cards(d), nextPage(d, d.location().ifBlank { url }))
+        val here = d.location().ifBlank { url }
+        val prof = Engines.profile(here)
+        val own = prof?.let { Engines.cards(it, d) }.orEmpty()   // seletores do site, quando conhecidos
+        if (own.isNotEmpty()) { own.forEach { noteRef(it.thumb, here) }; return PageResult(own, prof?.let { Engines.nextByProfile(it, d) } ?: nextPage(d, here)) }
+        return PageResult(cards(d), nextPage(d, here))
     }
     /** Se o site não diz qual é a próxima página, testa endereços comuns (page=2, /page/2/...) e vê qual traz resultados novos. */
     private fun guessNext(url: String, first: List<Hit>, cookie: String): String? {
@@ -320,7 +328,7 @@ object Net {
         return null
     }
     private fun finish(url: String, p: PageResult, cookie: String): PageResult =
-        if (Social.handles(url)) p else if (p.next == null && p.hits.isNotEmpty()) p.copy(next = guessNext(url, p.hits, cookie)) else p
+        if (Social.handles(url) || Engines.handles(url)) p else if (p.next == null && p.hits.isNotEmpty()) p.copy(next = guessNext(url, p.hits, cookie)) else p
     fun pageG(url: String, cookie: String): PageResult = finish(url, page(url, cookie), cookie)
 
     fun search(template: String, q: String, cookie: String): PageResult = pageG(template.replace("{q}", URLEncoder.encode(q, "UTF-8")), cookie)
@@ -871,9 +879,9 @@ object Net {
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
     fun resolvePages(pageUrl: String, cookie: String): List<String> =
-        Social.images(pageUrl) ?: run {
+        Social.images(pageUrl) ?: Engines.imagesFor(pageUrl) ?: run {
             val d = html(pageUrl, cookie)
-            (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).also { l -> l.forEach { noteRef(it, pageUrl) } }
+            (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).map { Engines.fullSize(it) }.also { l -> l.forEach { noteRef(it, pageUrl) } }   // fullSize: nunca ler a versão pequena (miniatura)
         }
 
     // ---------- galeria de MINIATURAS que abre uma página por imagem (ex.: /gallery/ID/ -> /g/ID/1/, /g/ID/2/ ...) ----------
@@ -958,8 +966,9 @@ object Net {
     /** Página de imagem: a(s) imagem(ns) principal(is). Galeria com várias imagens vira lista; senão, só a melhor (original, imagem grande ou og:image). */
     fun resolveImages(pageUrl: String, cookie: String): List<String> {
         Social.images(pageUrl)?.let { return it }
+        Engines.imagesFor(pageUrl)?.let { return it }
         val d = html(pageUrl, cookie)
-        val gallery = pagesFrom(d, pageUrl)
+        val gallery = pagesFrom(d, pageUrl).map { Engines.fullSize(it) }
         val out = if (gallery.size >= 2) gallery else listOfNotNull(bestImage(d, pageUrl) ?: gallery.firstOrNull())
         out.forEach { noteRef(it, pageUrl) }
         return out
@@ -1215,6 +1224,7 @@ object Net {
 
     // ---------- análise do site: tipo e conteúdo adulto pelos primeiros resultados ----------
     fun analyze(base: String, cookie: String): Analysis {
+        Engines.profile(base)?.let { p -> return Analysis(p.kinds.first().noImage(), p.adult) }   // site conhecido: tipo e +18 já sabidos
         val d = try { html(base, cookie) } catch (e: Exception) { return Analysis(null, false) }
         val hits = cards(d).take(24)
         val rxV = Regex("anime|epis[oó]d|episode|/ep[-_/]|watch|assistir|video|filme|movie|s[eé]rie|temporada|season|/embed", RegexOption.IGNORE_CASE)
@@ -1233,11 +1243,12 @@ object Net {
         if (rxC.containsMatchIn(site)) c += 3
         if (rxI.containsMatchIn(site)) im += 2
         when (hostKind(base)) { Kind.VIDEO -> v += 8; Kind.COMIC -> c += 8; else -> {} }   // o nome do site decide em caso de dúvida
-        val kind = listOf(Kind.VIDEO to v, Kind.COMIC to (c + im)).maxByOrNull { it.second }?.takeIf { it.second > 0 }?.first   // site de imagens vira quadrinho (não existe mais o tipo Imagem)
+        val kind = Engines.kindOfSite(base)?.noImage()   // site do catálogo do Aniyomi = anime
+            ?: (if (Gate.images && im > maxOf(v, c) + 2) Kind.IMAGE else listOf(Kind.VIDEO to v, Kind.COMIC to (c + im)).maxByOrNull { it.second }?.takeIf { it.second > 0 }?.first)   // site só de imagens só vira Imagem na conta liberada
         val meta = d.select("meta").any { it.attr("name").equals("rating", true) && it.attr("content").lowercase().let { x -> "adult" in x || "mature" in x || "rta-5042" in x } }
         val guarded = NsfwGuard.analyzeHits(hits.take(12), base)   // mini IA: texto + miniaturas dos primeiros resultados
         val adultImg = guarded.count { it.adult }
-        val adult = meta || Nsfw.detect(base, d.title()) || adultN >= maxOf(2, hits.size / 4) || (guarded.isNotEmpty() && adultImg * 100 / guarded.size >= 40)
+        val adult = Engines.adultSite(base) || meta || Nsfw.detect(base, d.title()) || adultN >= maxOf(2, hits.size / 4) || (guarded.isNotEmpty() && adultImg * 100 / guarded.size >= 40)
         return Analysis(kind, adult)
     }
 

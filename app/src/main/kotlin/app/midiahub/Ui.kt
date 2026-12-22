@@ -217,7 +217,7 @@ import kotlinx.coroutines.launch
             Text("Tipo do site (pode marcar os dois):", style = MaterialTheme.typography.labelMedium)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip(newKinds.isEmpty(), "Automático") { newKinds = emptySet() }
-                listOf(Kind.VIDEO, Kind.COMIC).forEach { k -> Chip(k in newKinds, kindLabel(k)) { newKinds = if (k in newKinds) newKinds - k else newKinds + k } }
+                activeKinds().forEach { k -> Chip(k in newKinds, kindLabel(k)) { newKinds = if (k in newKinds) newKinds - k else newKinds + k } }
             }
             Button({ if (url.isNotBlank()) { st.addSource(name, url, newKinds.firstOrNull(), false, "", extra = newKinds.drop(1)); url = ""; name = ""; newKinds = emptySet() } }, enabled = !st.busy) {
                 Text(if (st.busy) "Analisando…" else "Adicionar fonte") }
@@ -227,7 +227,7 @@ import kotlinx.coroutines.launch
                 ListItem(colors = liClear(), headlineContent = { Text((if (s.favorite) "★ " else "") + s.name) },
                     supportingContent = { Text("Tipo: ${s.kindList.joinToString(" + ") { kindLabel(it) }}\n${s.status} ${s.note}\n${s.baseUrl}\n📂 ${s.cats.size} categoria(s) do site") })
                 FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    listOf(Kind.VIDEO, Kind.COMIC).forEach { k -> Chip(k in s.kindList, kindLabel(k)) { st.toggleSourceKind(s, k) } }
+                    activeKinds().forEach { k -> Chip(k in s.kindList, kindLabel(k)) { st.toggleSourceKind(s, k) } }
                     AssistChip({ st.detectKind(s) }, { Text("🔍 Detectar") })
                 }
                 FlowRow { TextButton({ st.toggleSourceFavorite(s) }) { Text(if (s.favorite) "★ Favorita" else "☆ Favoritar") }

@@ -16,7 +16,7 @@ class PickerReq(val initial: List<String>, val kind: Kind? = null, val onDone: (
 
 /** Um bloco de recomendação: itens da MESMA fonte com as mesmas tags do que você viu. */
 class RecGroup(val source: Source, val reason: String, val hits: List<Hit>)
-private class Pick(val url: String, val title: String, val tags: List<Tag>, val at: Long)
+private class Pick(val url: String, val title: String, val tags: List<Tag>, val at: Long, val kind: Kind = Kind.VIDEO)
 
 class AppState(val backend: Backend, private val scope: CoroutineScope) {
     init { Ratings.attach(backend) }
@@ -144,6 +144,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     suspend fun startup() {
+        Gate.setEmail(backend.email())   // Imagens só na conta liberada: precisa vir antes de qualquer limpeza
         fixCoversSoon()
         val live = DownloadCenter.running
         backend.mutate { l -> if (l.items.none { it.dlStatus == "RUN" && it.pageUrl !in live }) l
@@ -154,11 +155,17 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         }
         // a parte de Imagens foi removida do app: apaga o que existia (itens, downloads, categorias) e converte as fontes de imagem em quadrinho
         val imgs = lib.items.filter { it.kind == Kind.IMAGE }
-        if (imgs.isNotEmpty() || lib.categories.any { it.kind == Kind.IMAGE } || lib.sources.any { it.kind == Kind.IMAGE || Kind.IMAGE in it.extraKinds } || lib.settings.libraryType > 1) {
+        if (!Gate.images && (imgs.isNotEmpty() || lib.categories.any { it.kind == Kind.IMAGE } || lib.sources.any { it.kind == Kind.IMAGE || Kind.IMAGE in it.extraKinds } || lib.settings.libraryType > 1)) {
             kotlinx.coroutines.withContext(Dispatchers.IO) { imgs.forEach { i -> i.localPath?.let { p -> backend.deleteLocal(p) } } }
             backend.mutate { l -> l.purgeImages() }
             if (imgs.isNotEmpty()) toast = "A parte de Imagens foi removida do app (${imgs.size} item(ns) apagado(s))"
             dirty = true
+        }
+        if (lib.settings.scanVer < SCAN_VER) {   // releitura única da biblioteca depois da atualização
+            backend.mutate { l -> l.reanalyze() }
+            toast = "Biblioteca relida: tipos, +18 e novidades serão conferidos de novo"
+            dirty = true
+            fixCoversSoon(); checkNew()
         }
         backend.mutate { l -> l.assignCatKinds() }
         if (backend.loggedIn()) { doSync(); if (nick == null) nick = backend.cloudLoadNick() }; checkUpdate(false)
@@ -861,10 +868,13 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                 val l = lib
                 val out = mutableListOf<RecGroup>()
                 for (s in l.sources.filter { l.settings.showAdult || !it.adult }) {
-                    val picks = (l.seen.filter { it.sourceUrl == s.baseUrl && it.tags.isNotEmpty() }.map { Pick(it.pageUrl, it.title, it.tags, it.atMs) } +
-                        l.items.filter { it.sourceUrl == s.baseUrl && it.tags.isNotEmpty() && lastSeen(l, it) > 0 }.map { Pick(it.pageUrl, it.title, it.tags, lastSeen(l, it)) })
+                    val picks0 = (l.seen.filter { it.sourceUrl == s.baseUrl && it.tags.isNotEmpty() }.map { Pick(it.pageUrl, it.title, it.tags, it.atMs, it.kind) } +
+                        l.items.filter { it.sourceUrl == s.baseUrl && it.tags.isNotEmpty() && lastSeen(l, it) > 0 }.map { Pick(it.pageUrl, it.title, it.tags, lastSeen(l, it), it.kind) })
                         .groupBy { it.url }.map { e -> e.value.maxByOrNull { p -> p.at }!! }.sortedByDescending { it.at }
-                    if (picks.isEmpty()) continue
+                    if (picks0.isEmpty()) continue
+                    // o tipo da recomendação é o do que você viu por último nesta fonte (anime recomenda anime): evita vídeo aparecer como mangá
+                    val recKind = picks0.first().kind.noImage()
+                    val picks = picks0.filter { it.kind.noImage() == recKind }
                     var chosen: List<Tag> = picks.first().tags.take(4)
                     var reason = "Porque você viu «" + picks.first().title + "»"
                     if (picks.size > 5) {
@@ -893,7 +903,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
                     val ranked = score.entries.sortedByDescending { it.value }.mapNotNull { byUrl[it.key] }.filter { it.pageUrl !in have }.take(24)
                     val shown = if (ranked.isEmpty()) ranked else backend.guard(ranked, s.baseUrl).filter { l.settings.showAdult || !it.adult }
                     resolveEpisodes(s, shown)
-                    val grp = if (shown.isEmpty()) null else RecGroup(s, reason, shown)
+                    val grp = if (shown.isEmpty()) null else RecGroup(s, reason, shown.map { it.copy(kind = recKind) })
                     recCache[sig] = backend.nowMs() to grp
                     if (grp != null) { out += grp; recs = out.toList() }
                 }

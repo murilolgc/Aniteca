@@ -60,5 +60,5 @@ fun Library.merge(r: Remote): Library {
         .map { Progress(it.page_url, it.position_ms, it.page_index, it.updated_ms, it.duration_ms, it.total, it.done, it.parent, it.label) }
     val rt = r.prefs.firstOrNull { it.key == "theme" }
     val st = if (rt != null && rt.updated_ms > settings.themeMs && (rt.value == "TOMATO" || rt.value == "ORIGINAL")) settings.copy(theme = rt.value, themeMs = rt.updated_ms) else settings
-    return copy(sources = sources + addS, categories = categories + addC, items = (mergedI + addI).filter { it.kind != Kind.IMAGE }, progress = mergedP + addP, settings = st)
+    return copy(sources = sources + addS, categories = categories + addC, items = (mergedI + addI).filter { Gate.images || it.kind != Kind.IMAGE }, progress = mergedP + addP, settings = st)
 }
