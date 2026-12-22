@@ -219,8 +219,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
                 DlPlan(Net.estimateBytes(v, ref, ck), VideoPlan(v, ref, ck, alts))
             }
         }
-        val pages = io { if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else Net.resolvePages(item.pageUrl, ck) }
-        if (!isDirectImage(item.pageUrl) && pages.size < 6) {      // poucas páginas: pode ser uma obra com vários capítulos
+        val pages = io { if (isDirectImage(item.pageUrl)) listOf(item.pageUrl) else if (item.kind == Kind.IMAGE) Net.resolveImages(item.pageUrl, ck) else Net.resolvePages(item.pageUrl, ck) }
+        if (!isDirectImage(item.pageUrl) && item.kind != Kind.IMAGE && pages.size < 6) {      // poucas páginas: pode ser uma obra com vários capítulos
             val eps = io { runCatching { Net.episodes(item.pageUrl, ck, loose = true) }.getOrDefault(emptyList()) }
             if (eps.size >= 3) throw NeedsExpand(eps)
         }

@@ -34,6 +34,7 @@ object Engines {
             card = "ul.nf-videos.videos.search-video-thumbs li.pcVideoListItem, li.pcVideoListItem", link = "div.phimage a", title = "span.title a", thumb = "div.phimage a img", next = "li.page_next a"),
         // --- sites pedidos pelo usuário ---
         SiteProfile(Regex("pururin", I), listOf(Kind.COMIC), true, listOf("/search?q={q}", "/search/{q}")),
+        SiteProfile(Regex("hentaifox", I), listOf(Kind.COMIC), true, listOf("/search/?q={q}", "/?s={q}")),
         SiteProfile(Regex("hentai\\.name", I), listOf(Kind.COMIC), true, listOf("/search/?q={q}", "/?s={q}", "/search?q={q}")),
         SiteProfile(Regex("meuhentai", I), listOf(Kind.COMIC), true, wpSearch,
             card = "div.c-tabs-item__content, div.page-item-detail, article", link = "h3 a, h4 a, h5 a, .post-title a, a[rel=bookmark]", title = null, thumb = "img"),
@@ -58,6 +59,37 @@ object Engines {
         val families = listOf("/?s={q}&post_type=wp-manga", "/?s={q}&post_type=anime", "/index.php?do=search&subaction=search&story={q}",
             "/search?keyword={q}", "/buscar?q={q}", "/busca/{q}", "/pesquisar/{q}", "/search/{q}/", "/find?q={q}").map { origin + it }
         return own + families
+    }
+
+    /** Palavras do título que dizem o tipo: "Episódio 12" é vídeo, "Capítulo 12" é mangá (null = o título não diz). */
+    fun kindByTitle(title: String): Kind? {
+        val t = title.lowercase()
+        val v = Regex("\\b(epis[oó]dio|episode|ep\\.?)\\s*#?\\d+|\\b\\d+\\s*(dublado|legendado)\\b|\\b(dublado|legendado)\\b").containsMatchIn(t)
+        val c = Regex("\\b(cap[ií]tulo|chapter|cap\\.?)\\s*#?\\d+|\\b(scan|manga|mang[aá]|hq)\\b").containsMatchIn(t)
+        return if (v && !c) Kind.VIDEO else if (c && !v) Kind.COMIC else null
+    }
+
+    /**
+     * Próxima página quando o site não mostra link: Gelbooru (pid soma a quantidade da página), Danbooru/Moebooru (page=N+1) e WordPress (/page/2/?s=...).
+     * Só chamada quando a página trouxe resultados e nenhum link de próxima foi achado.
+     */
+    fun guessNext(url: String, count: Int): String? {
+        if (count < 6) return null
+        val u = url.substringBefore('#')
+        fun num(name: String) = Regex("[?&]$name=(\\d+)").find(u)?.groupValues?.get(1)?.toIntOrNull()
+        if (u.contains("page=post") && u.contains("s=list")) {
+            val pid = num("pid") ?: 0
+            return if (Regex("[?&]pid=").containsMatchIn(u)) u.replace(Regex("([?&]pid=)\\d+"), "\$1" + (pid + count)) else "$u&pid=" + (pid + count)
+        }
+        if (Regex("/posts?(\\?|/|$)|/post/index").containsMatchIn(u)) {
+            val pg = num("page") ?: 1
+            return if (Regex("[?&]page=").containsMatchIn(u)) u.replace(Regex("([?&]page=)\\d+"), "\$1" + (pg + 1)) else u + (if ('?' in u) "&" else "?") + "page=" + (pg + 1)
+        }
+        if (Regex("[?&]s=").containsMatchIn(u) && !u.contains("/page/")) {
+            val origin = u.substringBefore("://") + "://" + u.substringAfter("://").substringBefore('/')
+            return origin + "/page/2/?" + u.substringAfter('?')
+        }
+        return null
     }
 
     /** Dica do tipo de um endereço de página, para fontes que têm mais de um tipo (anime E mangá no mesmo site). */

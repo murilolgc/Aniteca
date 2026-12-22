@@ -312,8 +312,9 @@ object Net {
         val here = d.location().ifBlank { url }
         val prof = Engines.profile(here)
         val own = prof?.let { Engines.cards(it, d) }.orEmpty()   // seletores do site, quando conhecidos
-        if (own.isNotEmpty()) { own.forEach { noteRef(it.thumb, here) }; return PageResult(own, prof?.let { Engines.nextByProfile(it, d) } ?: nextPage(d, here)) }
-        return PageResult(cards(d), nextPage(d, here))
+        if (own.isNotEmpty()) { own.forEach { noteRef(it.thumb, here) }; return PageResult(own, (prof?.let { Engines.nextByProfile(it, d) } ?: nextPage(d, here)) ?: Engines.guessNext(here, own.size)) }
+        val gen = cards(d)
+        return PageResult(gen, nextPage(d, here) ?: Engines.guessNext(here, gen.size))
     }
     /** Se o site não diz qual é a próxima página, testa endereços comuns (page=2, /page/2/...) e vê qual traz resultados novos. */
     private fun guessNext(url: String, first: List<Hit>, cookie: String): String? {
@@ -805,7 +806,7 @@ object Net {
     /** Quantos episódios/capítulos (ou páginas, no quadrinho) a página tem hoje; 0 = não deu para medir. */
     fun countContent(pageUrl: String, kind: Kind, cookie: String): Int {
         val eps = try { episodes(pageUrl, cookie).size } catch (e: Exception) { 0 }
-        if (eps >= 2) return eps
+        if (eps >= 2 || (eps == 1 && kind == Kind.VIDEO)) return eps   // 1 episódio também conta: quando sair o 2º, é novidade
         if (kind != Kind.VIDEO) { val pg = try { resolvePages(pageUrl, cookie).size } catch (e: Exception) { 0 }; if (pg >= 3) return pg }
         return 0
     }
@@ -928,7 +929,7 @@ object Net {
         if (map.size < 3 || map.firstKey() != 1 || map.lastKey() != map.size) return null   // tem que ser 1, 2, 3... seguidos
         if (pageUrl.startsWith(prefix)) return null                                          // já está dentro do leitor
         val href1 = map[1]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: return null
-        val declared = totalRx.find(d.body()?.text().orEmpty())?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }?.toIntOrNull() ?: 0
+        val declared = totalRx.findAll(d.body()?.text().orEmpty()).mapNotNull { m -> m.groupValues[1].ifBlank { m.groupValues[2] }.toIntOrNull() }.firstOrNull { it >= map.size && it <= 600 } ?: 0   // o primeiro "Pages: N" que cabe (ignora números soltos como "2 pages ago")
         val total = maxOf(map.size, if (declared in map.size..600) declared else 0)
         fun urlFor(i: Int): String = map[i]?.absUrl("href")?.substringBefore('#')?.substringBefore('?') ?: href1.replace(Regex("/1(/?)$"), "/$i$1")
 
@@ -937,7 +938,8 @@ object Net {
         val rule = HashMap<Int, MatchResult>()
         for ((i, a) in map) { val t = a.selectFirst("img")?.let { imgUrl(it) } ?: continue; ruleRx.matchEntire(t)?.takeIf { it.groupValues[2].toIntOrNull() == i }?.let { rule[i] = it } }
         val lastRule = rule.entries.maxByOrNull { it.key }?.value
-        if (lastRule == null) {
+        val strong = declared > map.size   // a página diz "Pages: 36" e só mostra 10: é uma galeria com "View All"
+        if (lastRule == null && !strong) {
             // sem esse padrão: só aceita se a imagem grande da página 1 for mesmo a da miniatura (mesma pasta ou mesmo nome)
             val thumb = map[1]?.selectFirst("img")?.let { imgUrl(it) } ?: return null
             val f1 = readerImage(href1, cookie) ?: return null

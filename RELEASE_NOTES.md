@@ -1,3 +1,11 @@
+Aniteca 0.21.1
+
+- Correção: galerias que mostram só parte das páginas e dizem o total ("Pages: 36") agora vêm completas, sem depender de "View All".
+- Correção: vídeo na Central não vira mais mangá: em fontes de um tipo só vale o tipo da fonte (ou do site conhecido), e títulos como "Episódio 5" / "Capítulo 5" confirmam o tipo.
+- Correção: Imagens abrem a partir de 1 imagem (antes exigia várias) e baixam do mesmo jeito.
+- Correção: a busca de sites de imagens passa para a próxima página mesmo quando o site não mostra o botão (Gelbooru, Danbooru e WordPress); fontes com perfil voltam ao modelo de busca certo na releitura.
+- Novo: aviso de "Novo" também para obra com 1 episódio que ganhou o 2º, e a checagem de novidades repete a cada 2 horas (antes 6).
+
 Aniteca 0.21.0
 
 - Novo: o app lê os três repositórios de extensões do Aniyomi: todos os sites deles são reconhecidos como Anime (resolve links de animes lidos como mangá) e cada site conhecido tem o seu modelo de busca, seletores e paginação.

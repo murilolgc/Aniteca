@@ -620,7 +620,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             if (only == null) checking = true
             try {
                 val now = backend.nowMs()
-                val targets = only ?: lib.items.filter { lib.visible(it) && !it.pageUrl.startsWith("aniyomi://") && now - it.checkedMs > 6 * 3600_000L }.sortedBy { it.checkedMs }.take(25)
+                val targets = only ?: lib.items.filter { lib.visible(it) && !it.pageUrl.startsWith("aniyomi://") && now - it.checkedMs > 2 * 3600_000L }.sortedBy { it.checkedMs }.take(25)
                 if (targets.isEmpty()) return@launch
                 val res = java.util.concurrent.ConcurrentHashMap<String, Int>()
                 val gate = Semaphore(3)

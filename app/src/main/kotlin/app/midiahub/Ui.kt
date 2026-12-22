@@ -754,7 +754,8 @@ private fun DrawScope.drawPhoneIcon() {
                     }
                     // tenta primeiro o tipo do item; sites mistos podem ter outro tipo
                     val order = when (item.kind) { Kind.VIDEO -> if (hostKind(url) == Kind.VIDEO) listOf(0) else listOf(0, 1);   // site de anime: nunca cai no leitor de quadrinho (pôsteres viravam "páginas")
-        Kind.COMIC, Kind.IMAGE -> listOf(1, 0) }
+        Kind.COMIC -> listOf(1, 0)
+        Kind.IMAGE -> listOf(2, 1, 0) }   // Imagem: a partir de 1 imagem já vale (primeiro o leitor de imagens)
                     var ok = false
                     for (o in order) {
                         ok = when (o) { 0 -> tryVideo(); 1 -> tryComic(); else -> { pages = backend.resolveImages(url); pages.isNotEmpty() } }
