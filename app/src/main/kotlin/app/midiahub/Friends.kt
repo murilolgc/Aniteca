@@ -203,13 +203,38 @@ class FriendsState(private val backend: Backend, private val scope: CoroutineSco
     }
 }
 
+/** Fotos de perfil dos amigos: baixadas da nuvem e guardadas no aparelho (confere de novo no máximo a cada 10 minutos, com ETag). */
+object AvatarCache {
+    @Volatile var backend: Backend? = null
+    private val checked = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    suspend fun file(ctx: android.content.Context, uid: String): java.io.File? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val dir = java.io.File(ctx.filesDir, "friend_avatars").apply { mkdirs() }
+        val f = java.io.File(dir, "$uid.jpg"); val e = java.io.File(dir, "$uid.etag")
+        val have = f.takeIf { it.exists() }
+        val now = System.currentTimeMillis()
+        if (now - (checked[uid] ?: 0L) < 10 * 60_000L) return@withContext have
+        checked[uid] = now
+        val b = backend ?: return@withContext have
+        val r = try { b.cloudFetchAvatar(uid, if (have != null && e.exists()) e.readText() else null) } catch (ex: Exception) { null } ?: return@withContext have
+        when (r.code) {
+            200 -> { r.bytes?.let { f.writeBytes(it) }; r.etag?.let { e.writeText(it) }; f.takeIf { it.exists() } }
+            304 -> have
+            404 -> { f.delete(); e.delete(); null }
+            else -> have
+        }
+    }
+}
+
 // ======================================================================== peças de tela
 
 /** Ícone do amigo: emoji sobre a cor que ele escolheu, ou a inicial do apelido. */
-@Composable fun FriendAvatar(emoji: String, color: Long, nick: String, size: Dp = 40.dp) {
+@Composable fun FriendAvatar(emoji: String, color: Long, nick: String, size: Dp = 40.dp, uid: String? = null) {
     val bg = if (color != 0L) Color(color) else MaterialTheme.colorScheme.primary
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val photo by produceState<java.io.File?>(null, uid) { value = if (uid == null) null else AvatarCache.file(ctx, uid) }   // foto na nuvem, se o amigo tem
     Box(Modifier.size(size).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
-        if (emoji.isNotBlank()) Text(emoji, fontSize = (size.value * 0.5f).sp)
+        if (photo != null) coil3.compose.AsyncImage(photo, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        else if (emoji.isNotBlank()) Text(emoji, fontSize = (size.value * 0.5f).sp)
         else Text(nick.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.45f).sp)
     }
 }
@@ -228,9 +253,9 @@ class FriendsState(private val backend: Backend, private val scope: CoroutineSco
 private val GREEN = Color(0xFF2E7D32)
 private val RED = Color(0xFFC62828)
 
-@Composable private fun FriendRow(emoji: String, color: Long, nick: String, trailing: @Composable () -> Unit) {
+@Composable private fun FriendRow(emoji: String, color: Long, nick: String, uid: String?, trailing: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        FriendAvatar(emoji, color, nick)
+        FriendAvatar(emoji, color, nick, uid = uid)
         Text(nick, Modifier.weight(1f), maxLines = 1, style = MaterialTheme.typography.bodyLarge)
         trailing()
     }
@@ -270,7 +295,7 @@ private val RED = Color(0xFFC62828)
             item { Text("Resultado da busca", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
             if (fr.results.isEmpty()) item { Text("Ninguém encontrado. No e-mail, digite o endereço completo.", style = MaterialTheme.typography.labelMedium) }
             items(fr.results, key = { "res|" + it.id }) { u ->
-                FriendRow(u.emoji, u.color, u.nick) {
+                FriendRow(u.emoji, u.color, u.nick, u.id) {
                     val inReq = incoming.firstOrNull { it.otherId == u.id }
                     when {
                         fr.friends.any { it.id == u.id } -> Text("Amigos ✓", color = GREEN)
@@ -284,7 +309,7 @@ private val RED = Color(0xFFC62828)
         item { HorizontalDivider(Modifier.padding(top = 8.dp)); Text("Solicitações recebidas", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
         if (incoming.isEmpty()) item { Text("Nenhuma solicitação recebida.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(incoming, key = { "in|" + it.id }) { r ->
-            FriendRow(r.emoji, r.color, r.nick) {
+            FriendRow(r.emoji, r.color, r.nick, r.otherId) {
                 Button({ fr.respond(r, true) }, enabled = !fr.busy, colors = ButtonDefaults.buttonColors(containerColor = GREEN, contentColor = Color.White), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Aceitar") }
                 Spacer(Modifier.width(6.dp))
                 Button({ fr.respond(r, false) }, enabled = !fr.busy, colors = ButtonDefaults.buttonColors(containerColor = RED, contentColor = Color.White), contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Recusar") }
@@ -295,7 +320,7 @@ private val RED = Color(0xFFC62828)
         items(outgoing, key = { "out|" + it.id }) { r ->
             // respondida: mostra ✓ verde ou ✗ vermelho por alguns segundos e a solicitação some da lista
             if (r.status != "pending") LaunchedEffect(r.id, r.status) { delay(4000); fr.ack(r) }
-            FriendRow(r.emoji, r.color, r.nick) {
+            FriendRow(r.emoji, r.color, r.nick, r.otherId) {
                 when (r.status) {
                     "accepted" -> Text("✓", color = GREEN, fontWeight = FontWeight.Bold, fontSize = 22.sp)
                     "declined" -> Text("✕", color = RED, fontWeight = FontWeight.Bold, fontSize = 22.sp)
@@ -306,7 +331,7 @@ private val RED = Color(0xFFC62828)
         item { HorizontalDivider(Modifier.padding(top = 8.dp)); Text("Amizades", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
         if (fr.friends.isEmpty()) item { Text("Você ainda não tem amizades. Busque um apelido ou e-mail acima.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(fr.friends, key = { "fr|" + it.id }) { u ->
-            FriendRow(u.emoji, u.color, u.nick) { OutlinedButton({ fr.open(u) }) { Text("Ver perfil") } }
+            FriendRow(u.emoji, u.color, u.nick, u.id) { OutlinedButton({ fr.open(u) }) { Text("Ver perfil") } }
         }
     }
 }
@@ -332,7 +357,7 @@ private val RED = Color(0xFFC62828)
             item { TextButton({ fr.view = null }) { Text("← Voltar") } }
             item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    FriendAvatar(u.emoji, u.color, u.nick, 72.dp)
+                    FriendAvatar(u.emoji, u.color, u.nick, 72.dp, uid = u.id)
                     Column { Text(u.nick, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Text("${favs?.size ?: 0} favorito(s) · ${act.size} em andamento", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }

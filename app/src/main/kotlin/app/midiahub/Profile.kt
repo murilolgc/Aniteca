@@ -151,7 +151,7 @@ import java.util.Locale
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) sc.launch {
             val ver = saveAvatarPhoto(ctx, uri)
-            if (ver != null) { st.setAvatarVer(ver); msg = "Foto atualizada ✓" } else msg = "Não consegui usar essa imagem."
+            if (ver != null) { st.setAvatarVer(ver); st.pushAvatarPhoto(File(ctx.filesDir, "avatar_$ver.jpg")); msg = "Foto atualizada ✓" } else msg = "Não consegui usar essa imagem."
         }
     }
     val emojis = listOf("", "😀", "😎", "🤖", "🐱", "🐶", "🦊", "🐼", "🐉", "👻", "💀", "🔥", "⚡", "🌙", "⭐", "🍅", "🎮", "📚", "🎧", "🗡️", "🌸", "👑")
@@ -162,7 +162,7 @@ import java.util.Locale
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Avatar(st, lib, 96.dp) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ pick.launch("image/*") }) { Text("📷 Escolher foto") }
-            if (s.avatarVer > 0) OutlinedButton({ st.setAvatarVer(0); msg = "Foto removida." }) { Text("Remover foto") }
+            if (s.avatarVer > 0) OutlinedButton({ st.setAvatarVer(0); st.pushAvatarPhoto(null); msg = "Foto removida." }) { Text("Remover foto") }
         }
         Text("Ou use um emoji (vazio = inicial do seu nome). A foto tem prioridade sobre o emoji.", style = MaterialTheme.typography.labelMedium)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -101,13 +101,13 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     private suspend fun viaBrowser(s: Source, q: String, ck: String): SearchOut? {
         val w = WebSearch.search(s.baseUrl, q, ck) ?: return null
         val d = org.jsoup.Jsoup.parse(w.html, w.url)
-        val hits = io { Net.cards(d) }
+        val hits = io { Engines.profile(w.url)?.let { Engines.cards(it, d) }?.takeIf { it.isNotEmpty() } ?: Net.cards(d) }   // seletores do site, quando conhecidos
         if (hits.isEmpty()) return null
         return SearchOut(PageResult(hits, Net.nextPage(d, w.url)), Net.templateFrom(w.url, q) ?: s.searchTemplate)
     }
     override suspend fun search(s: Source, q: String): SearchOut {
         val ck = cookieFor(s.baseUrl)
-        if (s.browserSearch) viaBrowser(s, q, ck)?.let { return it }
+        if (s.browserSearch || Engines.profile(s.baseUrl)?.render == true) viaBrowser(s, q, ck)?.let { return it }   // site de JavaScript: direto pela barra do site
         val (p, t) = io { Net.smartSearch(s.searchTemplate, s.baseUrl, q, ck) }
         if (s.browserSearch || p.hits.any { Rel.score(q, it.title) > 0 }) return SearchOut(p, t)
         return viaBrowser(s, q, ck) ?: SearchOut(p, t)
@@ -312,6 +312,10 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun cloudRecoverSend(email: String) = cloud.recoverSend(email)
     override suspend fun cloudRpc(name: String, args: String) = cloud.rpc(name, args)
     override suspend fun cloudSetAvatar(emoji: String, color: Long) = cloud.setAvatar(emoji, color)
+    override suspend fun cloudUploadAvatar(jpeg: ByteArray): String? = cloud.uploadAvatar(jpeg)
+    override suspend fun cloudDeleteAvatar() = cloud.deleteAvatar()
+    override suspend fun cloudFetchAvatar(uid: String, etag: String?): AvatarFetch? = cloud.fetchAvatar(uid, etag)
+    override fun cloudMyId(): String? = cloud.myId()
     override suspend fun cloudRecoverFromLink(access: String, refresh: String?, newPass: String) = cloud.recoverFromLink(access, refresh, newPass)
     override suspend fun cloudSendIdea(text: String) = cloud.sendIdea(text)
     override suspend fun cloudIdeas() = cloud.ideas()

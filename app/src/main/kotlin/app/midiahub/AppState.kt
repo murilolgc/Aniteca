@@ -144,6 +144,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     suspend fun startup() {
+        AvatarCache.backend = backend
         Gate.setEmail(backend.email())   // Imagens só na conta liberada: precisa vir antes de qualquer limpeza
         fixCoversSoon()
         val live = DownloadCenter.running
@@ -194,8 +195,10 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
 
     fun mutate(sync: Boolean = true, f: (Library) -> Library) { scope.launch { backend.mutate(f); if (sync) { dirty = true; scheduleSync() } } }
     private fun scheduleSync() { if (!backend.loggedIn()) return; syncJob?.cancel(); syncJob = scope.launch { delay(2500); doSync() } }
+    private var avatarTried = false
     private suspend fun doSync() {
         if (!backend.loggedIn()) return
+        if (!avatarTried) { avatarTried = true; restoreAvatarPhoto() }   // uma vez por abertura do app
         syncMsg = "Sincronizando…"
         syncMsg = try { val r = backend.cloudSync(); dirty = false; r.msg }   // o que falhou é reenviado na próxima rodada (a cada ~2 min ou ao mexer em algo)
         catch (e: java.io.IOException) { "Sem conexão com a nuvem (${e.javaClass.simpleName}): as alterações ficam pendentes e sobem sozinhas quando a conexão voltar." }
@@ -646,6 +649,23 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
 
     // ---- agrupar semelhantes ----
     fun setAvatarLook(emoji: String, color: Long) { if (session) scope.launch { fr.pushAvatar(emoji, color) }; mutate(sync = false) { it.copy(settings = it.settings.copy(avatarEmoji = emoji, avatarColor = color)) } }
+    /** Manda a foto de perfil para a nuvem (os amigos passam a ver) ou apaga de lá quando [file] é null. */
+    fun pushAvatarPhoto(file: java.io.File?) { if (!session) return; scope.launch { try { if (file == null) backend.cloudDeleteAvatar() else { val err = backend.cloudUploadAvatar(file.readBytes()); if (err != null) toast = "Foto salva só neste aparelho: $err" } } catch (e: Exception) { } } }
+    /** Em outro aparelho (ou depois de reinstalar): se a conta tem foto na nuvem e aqui não há, baixa e usa. */
+    fun restoreAvatarPhoto() {
+        if (!session || lib.settings.avatarVer > 0) return
+        scope.launch {
+            try {
+                val id = backend.cloudMyId() ?: return@launch
+                val dir = WebSearch.appCtx.filesDir
+                val r = backend.cloudFetchAvatar(id, null) ?: return@launch
+                if (r.code != 200 || r.bytes == null) return@launch
+                val ver = System.currentTimeMillis()
+                java.io.File(dir, "avatar_$ver.jpg").writeBytes(r.bytes)
+                setAvatarVer(ver)
+            } catch (e: Exception) { }
+        }
+    }
     fun setAvatarVer(ver: Long) { mutate(sync = false) { it.copy(settings = it.settings.copy(avatarVer = ver)) } }
     fun setLibCat(v: String) { if (lib.settings.libraryCat != v) mutate(sync = false) { it.copy(settings = it.settings.copy(libraryCat = v)) } }
     fun rememberQuery(q: String) { val t = q.trim(); if (t.length < 2) return

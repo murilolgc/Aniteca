@@ -1,3 +1,19 @@
+Aniteca 0.22.1
+
+- Novo: a foto de perfil agora vai para a nuvem. Os amigos veem a sua foto (no lugar do emoji) na lista de amizades e no perfil, e ao entrar em outro aparelho a foto volta sozinha. Remover a foto aqui também apaga da nuvem.
+- Nuvem: rode o supabase_completo.sql de novo no Supabase (cria o espaço de fotos; só você envia e só você e seus amigos leem; máximo de 512 KB, JPEG).
+
+Aniteca 0.22.0
+
+- Novo: modo renderizado. Quando a leitura simples de uma página volta vazia (lista, episódios, capítulos ou imagens), o app abre a página num navegador invisível, espera o JavaScript montar o conteúdo e lê o resultado com as mesmas regras de antes. O resultado fica guardado por 5 minutos. Páginas com verificação de robô não são lidas desse modo.
+- Segurança da nuvem: novo arquivo supabase_seguranca.sql (rodar uma vez no Supabase) que fecha o acesso de quem não está logado a tabelas e funções.
+
+Aniteca 0.21.2
+
+- Novo: busca própria para sites de mangá com pesquisa que o leitor genérico não entendia: usa o filtro do site quando existe e, se não, procura o título no catálogo inteiro (guardado por 15 minutos), com capas, +18 e "Ver mais".
+- Melhoria: sites montados por JavaScript pesquisam direto pela barra do site, e os resultados usam os seletores do perfil do site quando se conhecem.
+- Melhoria: na primeira abertura, fontes com perfil voltam ao modelo de busca certo.
+
 Aniteca 0.21.1
 
 - Correção: galerias que mostram só parte das páginas e dizem o total ("Pages: 36") agora vêm completas, sem depender de "View All".

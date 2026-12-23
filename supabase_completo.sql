@@ -259,4 +259,33 @@ grant execute on function public.friends_search(text), public.friend_request_sen
   public.friend_request_respond(uuid, boolean), public.friend_request_mark(uuid, text), public.friends_list(),
   public.friend_remove(uuid), public.friend_favs(uuid), public.friend_activity(uuid) to authenticated;
 
+-- Foto de perfil: fica no Storage (pasta avatars/<id da conta>/avatar.jpg). Só a própria pessoa envia e apaga;
+-- quem lê é a própria pessoa e os amigos dela. Limite de 512 KB e só JPEG.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('avatars', 'avatars', false, 524288, array['image/jpeg'])
+  on conflict (id) do update set public = false, file_size_limit = 524288, allowed_mime_types = array['image/jpeg'];
+
+create or replace function public.is_friend_of_me(other uuid) returns boolean
+language sql security definer stable set search_path = public as $$
+  select exists (select 1 from public.friendships f where (f.a = auth.uid() and f.b = other) or (f.b = auth.uid() and f.a = other))
+$$;
+revoke execute on function public.is_friend_of_me(uuid) from public, anon;
+grant execute on function public.is_friend_of_me(uuid) to authenticated;
+
+drop policy if exists "avatars: dono e amigos leem" on storage.objects;
+drop policy if exists "avatars: dono envia" on storage.objects;
+drop policy if exists "avatars: dono troca" on storage.objects;
+drop policy if exists "avatars: dono apaga" on storage.objects;
+create policy "avatars: dono e amigos leem" on storage.objects for select to authenticated using (
+  bucket_id = 'avatars' and (
+    (storage.foldername(name))[1] = auth.uid()::text
+    or case when (storage.foldername(name))[1] ~ '^[0-9a-f-]{36}$' then public.is_friend_of_me(((storage.foldername(name))[1])::uuid) else false end));
+create policy "avatars: dono envia" on storage.objects for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "avatars: dono troca" on storage.objects for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text)
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "avatars: dono apaga" on storage.objects for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
+
 notify pgrst, 'reload schema';

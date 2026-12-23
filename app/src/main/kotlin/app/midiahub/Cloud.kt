@@ -16,6 +16,9 @@ class SessionExpired : CloudException("Sessão expirada. Saia da conta e entre d
 /** HTTP 403 "permission denied for table": a tabela existe, mas o Supabase não liberou o acesso (faltam os GRANT do supabase_completo.sql). */
 class Denied(val table: String) : CloudException("sem permissão na tabela $table")
 
+/** Resposta de uma foto de perfil na nuvem: 200 = bytes novos, 304 = a que você já tem vale, 404 = a pessoa não tem foto. */
+class AvatarFetch(val code: Int, val bytes: ByteArray?, val etag: String?)
+
 /** Nuvem (Supabase): login e sincronização de fontes, biblioteca, categorias e progresso. */
 class Cloud(private val secrets: SecretStore) {
     class Report(val remote: Remote, val done: List<String>, val warnings: List<String>)
@@ -35,6 +38,46 @@ class Cloud(private val secrets: SecretStore) {
         b.method(method, body?.toRequestBody("application/json".toMediaType()))
         Net.http.newCall(b.build()).execute().use { return it.code to (it.body?.string() ?: "") }
     }
+    // ---------- foto de perfil (Storage: avatars/<id da conta>/avatar.jpg) ----------
+    private class Bin(val code: Int, val bytes: ByteArray, val headers: okhttp3.Headers)
+    private fun rawBin(method: String, path: String, body: ByteArray?, type: String?, token: String, extra: Map<String, String>): Bin {
+        val b = Request.Builder().url(Config.SUPABASE_URL + path).header("apikey", Config.ANON_KEY).header("Authorization", "Bearer $token")
+        extra.forEach { (k, v) -> b.header(k, v) }
+        b.method(method, body?.toRequestBody(type?.toMediaType()))
+        Net.http.newCall(b.build()).execute().use { return Bin(it.code, it.body?.bytes() ?: ByteArray(0), it.headers) }
+    }
+    private fun authedBin(method: String, path: String, body: ByteArray? = null, type: String? = null, extra: Map<String, String> = emptyMap()): Bin {
+        val t = access ?: throw SessionExpired()
+        var r = rawBin(method, path, body, type, t, extra)
+        if (r.code == 401) {
+            if (!refresh()) throw SessionExpired()
+            r = rawBin(method, path, body, type, access ?: throw SessionExpired(), extra)
+            if (r.code == 401) throw SessionExpired()
+        }
+        return r
+    }
+    /** Id da conta (campo "sub" do login). */
+    fun myId(): String? = try {
+        val p = access?.split('.')?.getOrNull(1) ?: return null
+        json.parseToJsonElement(String(java.util.Base64.getUrlDecoder().decode(p))).jsonObject["sub"]?.jsonPrimitive?.contentOrNull
+    } catch (e: Exception) { null }
+    /** Envia a foto (JPEG já reduzida). Devolve null se deu certo, ou o motivo. */
+    suspend fun uploadAvatar(jpeg: ByteArray): String? = withContext(Dispatchers.IO) {
+        try {
+            val id = myId() ?: return@withContext "Entre na conta."
+            val r = authedBin("POST", "/storage/v1/object/avatars/$id/avatar.jpg", jpeg, "image/jpeg", mapOf("x-upsert" to "true"))
+            if (r.code in 200..299) null else if (r.code == 400 || r.code == 403 || r.code == 404) "A nuvem ainda não está pronta para fotos: rode o supabase_completo.sql de novo (HTTP ${r.code})." else "HTTP ${r.code}"
+        } catch (e: SessionExpired) { "Sessão expirada." } catch (e: Exception) { e.message ?: "erro" }
+    }
+    suspend fun deleteAvatar() { withContext(Dispatchers.IO) { try { val id = myId() ?: return@withContext; authedBin("DELETE", "/storage/v1/object/avatars/$id/avatar.jpg") } catch (e: Exception) { } } }
+    /** Baixa a foto de uma conta (a sua ou de um amigo). [etag] = a versão que você já tem: o servidor responde 304 se não mudou. */
+    suspend fun fetchAvatar(uid: String, etag: String?): AvatarFetch? = withContext(Dispatchers.IO) {
+        try {
+            val r = authedBin("GET", "/storage/v1/object/authenticated/avatars/$uid/avatar.jpg", extra = if (etag != null) mapOf("If-None-Match" to etag) else emptyMap())
+            when (r.code) { 200 -> AvatarFetch(200, r.bytes, r.headers["ETag"]); 304 -> AvatarFetch(304, null, etag); 400, 404 -> AvatarFetch(404, null, null); else -> null }
+        } catch (e: Exception) { null }
+    }
+
     // ---------- chamadas com login e tradução de erros ----------
     private val FIX_DENIED = "Abra o Supabase > SQL Editor, cole o supabase_completo.sql inteiro e clique em Run (ele libera as permissões)."
 

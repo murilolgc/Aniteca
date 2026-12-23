@@ -31,6 +31,23 @@ object Net {
             if (referer != null) header("Referer", referer)
         }.build()
 
+    // ---------- modo renderizado: sites montados por JavaScript ----------
+    /** Navegador invisível do app (definido no Android; null no PC): devolve (html pronto, endereço final) ou null. */
+    @Volatile var renderer: ((String, String) -> Pair<String, String>?)? = null
+    private val renderCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Document>>()
+    /** Página já montada pelo JavaScript (guardada por 5 minutos), ou null se não há navegador, deu erro ou o site pede verificação de robô. */
+    fun rendered(url: String, cookie: String): Document? {
+        val r = renderer ?: return null
+        val now = System.currentTimeMillis()
+        renderCache[url]?.let { if (now - it.first < 5 * 60_000L) return it.second }
+        val got = try { r(url, cookie) } catch (e: Exception) { null } ?: return null
+        val d = Jsoup.parse(got.first, got.second.ifBlank { url })
+        if (Regex("verifica[cç][aã]o de seguran[cç]a|checking your browser|just a moment|captcha", RegexOption.IGNORE_CASE).containsMatchIn(d.title() + " " + d.body()?.text()?.take(300))) return null
+        renderCache[url] = now to d
+        if (renderCache.size > 40) renderCache.entries.removeIf { now - it.value.first > 5 * 60_000L }
+        return d
+    }
+
     fun html(url: String, cookie: String): Document =
         http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
 
@@ -314,6 +331,12 @@ object Net {
         val own = prof?.let { Engines.cards(it, d) }.orEmpty()   // seletores do site, quando conhecidos
         if (own.isNotEmpty()) { own.forEach { noteRef(it.thumb, here) }; return PageResult(own, (prof?.let { Engines.nextByProfile(it, d) } ?: nextPage(d, here)) ?: Engines.guessNext(here, own.size)) }
         val gen = cards(d)
+        if (gen.isEmpty()) rendered(here, cookie)?.let { rd ->   // nada no HTML puro: tenta com o JavaScript rodado
+            val rh = rd.location().ifBlank { here }
+            val rp = Engines.profile(rh)
+            val c = rp?.let { Engines.cards(it, rd) }?.takeIf { it.isNotEmpty() } ?: cards(rd)
+            if (c.isNotEmpty()) { c.forEach { noteRef(it.thumb, rh) }; return PageResult(c, nextPage(rd, rh) ?: Engines.guessNext(rh, c.size)) }
+        }
         return PageResult(gen, nextPage(d, here) ?: Engines.guessNext(here, gen.size))
     }
     /** Se o site não diz qual é a próxima página, testa endereços comuns (page=2, /page/2/...) e vê qual traz resultados novos. */
@@ -879,7 +902,15 @@ object Net {
     }
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
-    fun resolvePages(pageUrl: String, cookie: String): List<String> =
+    fun resolvePages(pageUrl: String, cookie: String): List<String> {
+        val plain = try { resolvePagesPlain(pageUrl, cookie) } catch (e: Exception) { if (renderer == null) throw e else emptyList() }
+        if (plain.isNotEmpty() || renderer == null) return plain
+        val d = rendered(pageUrl, cookie) ?: return plain
+        val r = (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).map { Engines.fullSize(it) }
+        r.forEach { noteRef(it, pageUrl) }
+        return r
+    }
+    private fun resolvePagesPlain(pageUrl: String, cookie: String): List<String> =
         Social.images(pageUrl) ?: Engines.imagesFor(pageUrl) ?: run {
             val d = html(pageUrl, cookie)
             (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).map { Engines.fullSize(it) }.also { l -> l.forEach { noteRef(it, pageUrl) } }   // fullSize: nunca ler a versão pequena (miniatura)
@@ -971,7 +1002,14 @@ object Net {
         Engines.imagesFor(pageUrl)?.let { return it }
         val d = html(pageUrl, cookie)
         val gallery = pagesFrom(d, pageUrl).map { Engines.fullSize(it) }
-        val out = if (gallery.size >= 2) gallery else listOfNotNull(bestImage(d, pageUrl) ?: gallery.firstOrNull())
+        var out = if (gallery.size >= 2) gallery else listOfNotNull(bestImage(d, pageUrl) ?: gallery.firstOrNull())
+        if (out.isEmpty() || (gallery.isEmpty() && d.select("a[href]").size < 8 && (d.body()?.text()?.length ?: 0) < 600)) {   // página vazia no HTML puro: tenta com o JavaScript rodado
+            rendered(pageUrl, cookie)?.let { rd ->
+                val g2 = pagesFrom(rd, pageUrl).map { Engines.fullSize(it) }
+                val o2 = if (g2.size >= 2) g2 else listOfNotNull(bestImage(rd, pageUrl) ?: g2.firstOrNull())
+                if (o2.isNotEmpty()) out = o2
+            }
+        }
         out.forEach { noteRef(it, pageUrl) }
         return out
     }
@@ -1081,6 +1119,14 @@ object Net {
 
     /** Varre TODAS as páginas de episódios que o site oferece (segue o "próxima página" e os links "Ver tudo" até não aparecer episódio novo). */
     fun episodes(pageUrl: String, cookie: String, loose: Boolean = false): List<Episode> {
+        val plain = try { episodesPlain(pageUrl, cookie, loose) } catch (e: Exception) { if (renderer == null) throw e else emptyList() }
+        if (plain.isNotEmpty() || renderer == null) return plain
+        val rd = rendered(pageUrl, cookie) ?: return plain   // lista montada por JavaScript: lê a página já pronta
+        val all = LinkedHashMap<String, Episode>()
+        for (e in episodesFrom(rd, rd.location().ifBlank { pageUrl }, loose)) all.putIfAbsent(e.url, e)
+        return all.values.sortedWith(compareBy({ it.season }, { it.number == null }, { it.number ?: 0.0 }))
+    }
+    private fun episodesPlain(pageUrl: String, cookie: String, loose: Boolean): List<Episode> {
         val all = LinkedHashMap<String, Episode>(); val visited = HashSet<String>()
         fun scan(start: String): Document {
             var d = html(start, cookie); var url = start; visited.add(start)

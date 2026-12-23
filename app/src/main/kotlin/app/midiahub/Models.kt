@@ -186,7 +186,7 @@ fun Library.assignCatKinds(): Library {
 }
 
 /** Versão da "releitura" da biblioteca: quando sobe, o app relê fontes e itens uma vez depois da atualização. */
-const val SCAN_VER = 3
+const val SCAN_VER = 4
 
 /**
  * Releitura da biblioteca após a atualização: corrige o tipo (anime/mangá/imagem) e o +18 das fontes pelo catálogo dos repositórios do Aniyomi

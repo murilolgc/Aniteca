@@ -14,7 +14,8 @@ import java.util.concurrent.Executors
  * os demais são palpites de famílias de site (WordPress/Madara etc.) e só valem se acharem resultados: senão o leitor genérico assume.
  */
 class SiteProfile(val host: Regex, val kinds: List<Kind>, val adult: Boolean, val search: List<String>,
-    val card: String? = null, val link: String? = null, val title: String? = null, val thumb: String? = null, val next: String? = null)
+    val card: String? = null, val link: String? = null, val title: String? = null, val thumb: String? = null, val next: String? = null,
+    val render: Boolean = false)   // render: site montado por JavaScript (o HTML puro vem vazio): a pesquisa vai direto pela barra do site
 
 object Engines {
     private const val SCHEME = "aniteca-engine://"
@@ -33,6 +34,11 @@ object Engines {
         SiteProfile(Regex("pornhub", I), listOf(Kind.VIDEO), true, listOf("/video/search?search={q}"),
             card = "ul.nf-videos.videos.search-video-thumbs li.pcVideoListItem, li.pcVideoListItem", link = "div.phimage a", title = "span.title a", thumb = "div.phimage a img", next = "li.page_next a"),
         // --- sites pedidos pelo usuário ---
+        // --- sites de mangá ---
+        SiteProfile(Regex("mangadash", I), listOf(Kind.COMIC), false, listOf(SCHEME + "mangadash/search?q={q}")),
+        SiteProfile(Regex("mangafire", I), listOf(Kind.COMIC), false, listOf("/filter?keyword={q}"),
+            card = "div.unit, div.original div.inner", link = "a[href*=/manga/]", render = true),
+        SiteProfile(Regex("mangaplus", I), listOf(Kind.COMIC), false, emptyList(), render = true),
         SiteProfile(Regex("pururin", I), listOf(Kind.COMIC), true, listOf("/search?q={q}", "/search/{q}")),
         SiteProfile(Regex("hentaifox", I), listOf(Kind.COMIC), true, listOf("/search/?q={q}", "/?s={q}")),
         SiteProfile(Regex("hentai\\.name", I), listOf(Kind.COMIC), true, listOf("/search/?q={q}", "/?s={q}", "/search?q={q}")),
@@ -155,17 +161,90 @@ object Engines {
     } catch (e: Exception) { emptyList() }
 
     /** true = este endereço é lido por um motor próprio (nunca pelo leitor de HTML genérico). */
-    fun handles(url: String): Boolean = url.startsWith(SCHEME) || hitomiList(url) != null || nozomiList(url) != null
+    fun handles(url: String): Boolean = url.startsWith(SCHEME) || hitomiList(url) != null || nozomiList(url) != null || mdIsList(url)
     fun page(url: String): PageResult? {
         if (url.startsWith(SCHEME)) {
             val hu = url.replaceFirst(SCHEME, "https://engine.local/").toHttpUrl()
             val name = hu.pathSegments.firstOrNull() ?: return null
             val q = hu.queryParameter("q").orEmpty(); val pg = hu.queryParameter("page")?.toIntOrNull() ?: 1
-            return when (name) { "nozomi" -> nozomiPage(q, pg); "hitomi" -> hitomiSearch(q, pg); else -> null }
+            return when (name) { "nozomi" -> nozomiPage(q, pg); "hitomi" -> hitomiSearch(q, pg); "mangadash" -> mdPage(q, pg); else -> null }
         }
         hitomiList(url)?.let { (nozomiPath, pg) -> return hitomiPageOf(nozomiPath, pg) { n -> if (Regex("page=\\d+").containsMatchIn(url)) url.replace(Regex("page=\\d+"), "page=$n") else url + (if ('?' in url) "&" else "?") + "page=$n" } }
         nozomiList(url)?.let { (tag, pg) -> return nozomiPage(tag, pg) }
+        if (mdIsList(url)) return mdList(url)
         return null
+    }
+
+    // ----- MangáDash -----
+    // Fatos lidos do próprio site: a lista fica em /mangas?page=N (24 por página, ~18 páginas); cada obra é /manga/ID-slug;
+    // o nome do parâmetro de busca não aparece no HTML, então testamos os nomes comuns e, se nenhum filtrar, procuramos no catálogo inteiro.
+    private const val MD = "https://mangadash.net"
+    @Volatile private var mdParam: String? = null
+    @Volatile private var mdCat: Pair<Long, List<Hit>>? = null
+    private fun norm(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+    private fun mdGet(url: String): Document? = try { get(url, "$MD/").use { r -> if (!r.isSuccessful) null else org.jsoup.Jsoup.parse(r.body?.string().orEmpty(), url) } } catch (e: Exception) { null }
+    private fun mdIsList(url: String): Boolean { if (hostOf(url) != "mangadash.net") return false; val path = url.substringAfter("mangadash.net").substringBefore('?').trimEnd('/'); return path == "" || path == "/mangas" }
+    private fun mdMaxPage(d: Document): Int = d.select("a[href*=page=]").mapNotNull { Regex("[?&]page=(\\d+)").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
+    private fun mdNext(q: String, n: Int) = SCHEME + "mangadash/search?q=" + enc(q) + "&page=" + n
+    private val mdJunk = setOf("ler agora", "ler", "ver detalhes", "ver todos", "ler mais")
+    /** Cartões de obra: um link /manga/ID-slug por obra; o título vem do atributo title ("Ler X"), do alt da capa ou do texto do título. */
+    private fun mdCards(d: Document): List<Hit> {
+        val out = LinkedHashMap<String, Hit>()
+        for (a in d.select("a[href*=/manga/]")) {
+            val href = a.absUrl("href").substringBefore('#').substringBefore('?').trimEnd('/')
+            if (!Regex("^https?://[^/]+/manga/\\d+-[^/]+$").matches(href)) continue
+            val img = a.selectFirst("img")
+            val fromAlt = img?.attr("alt").orEmpty().removePrefix("Capa do mangá ").substringBefore(" - Acompanhe").substringBefore(" - Ver detalhes").trim()
+            val fromTitle = a.attr("title").removePrefix("Ler ").trim()
+            val fromText = a.text().trim().takeIf { it.isNotBlank() && it.lowercase() !in mdJunk && !it.startsWith("Capa de") }.orEmpty()
+            val title = fromText.ifBlank { fromTitle }.ifBlank { fromAlt }
+            val thumb = img?.let { thumbOf(it) }
+            val adult = (img?.attr("alt").orEmpty() + " " + (a.parent()?.text()?.takeIf { it.length < 120 }.orEmpty())).contains("+18")
+            val old = out[href]
+            if (old == null) { if (title.isNotBlank() || thumb != null) out[href] = Hit(title, href, thumb, adult, Kind.COMIC, null, emptyList()) }
+            else out[href] = old.copy(title = old.title.ifBlank { title }, thumb = old.thumb ?: thumb, adult = old.adult || adult)
+        }
+        return out.values.filter { it.title.isNotBlank() }
+    }
+    private fun mdList(url: String): PageResult {
+        val d = mdGet(url) ?: return PageResult(emptyList(), null)
+        val hits = mdCards(d); val cur = Regex("[?&]page=(\\d+)").find(url)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        val next = if (hits.isNotEmpty() && mdMaxPage(d) > cur && url.contains("/mangas")) { if (Regex("[?&]page=\\d+").containsMatchIn(url)) url.replace(Regex("([?&]page=)\\d+"), "\$1" + (cur + 1)) else url + (if ('?' in url) "&" else "?") + "page=" + (cur + 1) } else null
+        return PageResult(hits, next)
+    }
+    private fun mdCatalog(): List<Hit> {
+        mdCat?.let { if (System.currentTimeMillis() - it.first < 15 * 60_000L) return it.second }
+        val d1 = mdGet("$MD/mangas") ?: return emptyList()
+        val max = minOf(mdMaxPage(d1), 60)
+        val rest = (2..max).map { n -> pool.submit(Callable<List<Hit>> { mdGet("$MD/mangas?page=$n")?.let { mdCards(it) } ?: emptyList() }) }
+        val all = (mdCards(d1) + rest.flatMap { f -> try { f.get() } catch (e: Exception) { emptyList<Hit>() } }).distinctBy { it.pageUrl }
+        if (all.isNotEmpty()) mdCat = System.currentTimeMillis() to all
+        return all
+    }
+    private class MdTry(val param: String, val hits: List<Hit>, val maxPage: Int)
+    private fun mdTry(p: String, q: String, page: Int, toks: List<String>, base: List<String>): MdTry? {
+        val d = mdGet("$MD/mangas?$p=" + enc(q) + (if (page > 1) "&page=$page" else "")) ?: return null
+        val h = mdCards(d); if (h.isEmpty()) return null
+        val relevant = h.any { x -> val n = norm(x.title); toks.all { n.contains(it) } }
+        if (!relevant || (base.isNotEmpty() && h.map { it.pageUrl } == base)) return null   // o site ignorou o parâmetro (voltou a lista padrão)
+        return MdTry(p, h, mdMaxPage(d))
+    }
+    private fun mdPage(q: String, page: Int): PageResult {
+        val t = q.trim(); if (t.isBlank()) return mdList("$MD/mangas" + if (page > 1) "?page=$page" else "")
+        val toks = norm(t).split(' ').filter { it.isNotBlank() }; if (toks.isEmpty()) return PageResult(emptyList(), null)
+        // 1) busca do próprio site: parâmetro já descoberto, ou testa os nomes comuns ao mesmo tempo
+        val known = mdParam
+        val base = if (known == null) mdGet("$MD/mangas")?.let { d -> mdCards(d).map { it.pageUrl } }.orEmpty() else emptyList()
+        val win: MdTry? = if (known != null) mdTry(known, t, page, toks, emptyList()) else if (page == 1)
+            listOf("q", "busca", "search", "s", "titulo", "nome", "query", "termo", "keyword", "pesquisa").map { p -> pool.submit(Callable<MdTry?> { mdTry(p, t, 1, toks, base) }) }
+                .mapNotNull { f -> try { f.get() } catch (e: Exception) { null } }.firstOrNull() else null
+        if (win != null) { mdParam = win.param; return PageResult(win.hits, if (win.maxPage > page) mdNext(q, page + 1) else null) }
+        // 2) não achou o parâmetro (ou o site não filtra): procura o título no catálogo inteiro, que o app lê e guarda por 15 minutos
+        val full = norm(t)
+        val found = mdCatalog().filter { h -> val n = norm(h.title); toks.all { n.contains(it) } }.sortedBy { h -> val n = norm(h.title); if (n == full) 0 else if (n.startsWith(full)) 1 else 2 }
+        val per = 24; val from = (page - 1) * per
+        if (from >= found.size) return PageResult(emptyList(), null)
+        return PageResult(found.drop(from).take(per), if (from + per < found.size) mdNext(q, page + 1) else null)
     }
 
     // ----- Nozomi.la -----
