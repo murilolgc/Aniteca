@@ -1,3 +1,19 @@
+Aniteca 0.24.0
+
+- Novo: catálogo com 2.081 sites lido dos repositórios do Aniyomi (animes) e do Mihon/keiyoushi (mangás), com tipo, +18 e o TEMA de cada site (Madara, MangaThemesia, galerias de miniaturas etc.).
+- Novo: a busca de cada tema segue o que as extensões usam: Madara (?s=&post_type=wp-manga), MangaThemesia (/manga/?title=), galerias (/search/?q=) e outros 8 temas; os resultados usam os seletores do tema.
+- Novo: sites Madara carregam a lista de capítulos por AJAX; o app agora pede a lista ao servidor como a extensão faz (antes aparecia sem capítulos). Sites MangaThemesia têm as páginas lidas do script do leitor.
+- Novo: erros e anomalias (busca sem resultado, página sem capítulos, falha de rede) sobem para a sua nuvem (tabela app_errors, só você lê) para a causa poder ser analisada. Sem senha, sem cookie, sem conteúdo.
+
+Aniteca 0.23.0
+
+- Novo: intérprete de conteúdo. Antes de procurar capítulos, páginas e imagens, o app descarta o que não é a obra: blocos e seções de "semelhantes", recomendados, populares, comentários, menus e compartilhar, e links de autor, tag e categoria.
+- Correção: imagens de "carregando" (pontinhos, spinner) nunca contam como página ou capa; leitura de mais atributos de carregamento preguiçoso.
+- Correção: listas de resultados pegam todos os cartões do mesmo molde da página, não só o maior bloco (antes paravam nos primeiros 12 em sites com várias seções).
+- Correção: resultados de busca que são links de autor/tag/categoria saem da lista quando há obras de verdade.
+- Novo: perfil de busca para um site de vídeos adulto e modo renderizado que rola a página para carregar o que carrega aos poucos.
+- Melhoria: na primeira abertura, fontes repetidas e endereços corrompidos saem da lista de fontes (a biblioteca não é mexida).
+
 Aniteca 0.22.1
 
 - Novo: a foto de perfil agora vai para a nuvem. Os amigos veem a sua foto (no lugar do emoji) na lista de amizades e no perfil, e ao entrar em outro aparelho a foto volta sozinha. Remover a foto aqui também apaga da nuvem.

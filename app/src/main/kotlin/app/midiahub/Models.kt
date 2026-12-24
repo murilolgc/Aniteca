@@ -186,7 +186,7 @@ fun Library.assignCatKinds(): Library {
 }
 
 /** Versão da "releitura" da biblioteca: quando sobe, o app relê fontes e itens uma vez depois da atualização. */
-const val SCAN_VER = 4
+const val SCAN_VER = 5
 
 /**
  * Releitura da biblioteca após a atualização: corrige o tipo (anime/mangá/imagem) e o +18 das fontes pelo catálogo dos repositórios do Aniyomi
@@ -194,7 +194,9 @@ const val SCAN_VER = 4
  * e zera a última checagem para o app contar de novo episódios/capítulos/páginas e buscar de novo as capas que faltam.
  */
 fun Library.reanalyze(): Library {
-    val srcs = sources.map { s ->
+    // limpeza das fontes: endereço corrompido (com espaços/quebras de linha) e fontes repetidas (mesmo endereço) saem; os itens da biblioteca não são tocados
+    val sane = sources.filter { it.baseUrl.trim().matches(Regex("^https?://\\S+$")) }.distinctBy { it.baseUrl.trim().lowercase().trimEnd('/') }
+    val srcs = sane.map { s ->
         var n = s
         val k = Engines.kindOfSite(s.baseUrl)?.noImage()
         if (k != null && s.kindList.size <= 1 && s.kind.noImage() != k) n = n.copy(kind = k, extraKinds = emptyList())

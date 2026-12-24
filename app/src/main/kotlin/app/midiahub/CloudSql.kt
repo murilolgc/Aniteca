@@ -291,5 +291,27 @@ create policy "avatars: dono troca" on storage.objects for update to authenticat
 create policy "avatars: dono apaga" on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
 
+-- Erros e anomalias do app (busca sem resultado, página sem capítulos...): cada pessoa só enxerga os próprios.
+create table if not exists public.app_errors (
+  id bigint generated always as identity primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  app_version text,
+  kind text not null,
+  source_url text,
+  page_url text,
+  query text,
+  detail text
+);
+create index if not exists app_errors_user_time on public.app_errors (user_id, created_at desc);
+alter table public.app_errors enable row level security;
+drop policy if exists "app_errors: dono insere" on public.app_errors;
+drop policy if exists "app_errors: dono le" on public.app_errors;
+drop policy if exists "app_errors: dono apaga" on public.app_errors;
+create policy "app_errors: dono insere" on public.app_errors for insert to authenticated with check (user_id = auth.uid());
+create policy "app_errors: dono le" on public.app_errors for select to authenticated using (user_id = auth.uid());
+create policy "app_errors: dono apaga" on public.app_errors for delete to authenticated using (user_id = auth.uid());
+revoke all on public.app_errors from anon;
+
 notify pgrst, 'reload schema';
 """

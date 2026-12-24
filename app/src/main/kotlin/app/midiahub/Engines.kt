@@ -1,5 +1,6 @@
 package app.midiahub
 
+import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.json.JSONObject
@@ -34,6 +35,9 @@ object Engines {
         SiteProfile(Regex("pornhub", I), listOf(Kind.VIDEO), true, listOf("/video/search?search={q}"),
             card = "ul.nf-videos.videos.search-video-thumbs li.pcVideoListItem, li.pcVideoListItem", link = "div.phimage a", title = "span.title a", thumb = "div.phimage a img", next = "li.page_next a"),
         // --- sites pedidos pelo usuário ---
+        SiteProfile(Regex("xhamster", I), listOf(Kind.VIDEO), true, listOf("/search/{q}"),
+            card = "div.thumb-list__item, div.video-thumb", link = "a.video-thumb-info__name, a.video-thumb__image-container, a[href*=/videos/]", title = "a.video-thumb-info__name", thumb = "img",
+            next = "a[data-page=next], a.prev-next-list-link--next, a[rel=next]"),
         // --- sites de mangá ---
         SiteProfile(Regex("mangadash", I), listOf(Kind.COMIC), false, listOf(SCHEME + "mangadash/search?q={q}")),
         SiteProfile(Regex("mangafire", I), listOf(Kind.COMIC), false, listOf("/filter?keyword={q}"),
@@ -53,10 +57,32 @@ object Engines {
     )
 
     private fun hostOf(url: String): String = url.substringAfter("://").substringBefore('/').substringBefore('?').lowercase().removePrefix("www.")
-    fun profile(url: String): SiteProfile? { val h = hostOf(url); return profiles.firstOrNull { it.host.containsMatchIn(h) } }
+    /** Como cada TEMA de site faz a busca (lido do código das extensões do Mihon/keiyoushi: lib-multisrc). */
+    private class ThemeSpec(val search: List<String>, val card: String?, val link: String?, val title: String? = null, val next: String? = null)
+    private val themeSpecs = mapOf(
+        "madara" to ThemeSpec(listOf("/?s={q}&post_type=wp-manga"), ".c-tabs-item__content, div.page-item-detail, .manga__item", ".post-title a", ".post-title a", "a.nextpostslink, a.next.page-numbers, div.nav-previous a"),
+        "mangathemesia" to ThemeSpec(listOf("/manga/?title={q}", "/?s={q}"), ".utao .uta .imgu, .listupd .bs .bsx, .listo .bs .bsx", "a", "a[title]", "div.pagination .next, div.hpage .r, a.next.page-numbers"),
+        "galleryadults" to ThemeSpec(listOf("/search/?q={q}"), "div.thumb, div.gallery", "a", ".caption, .caption a, h2", "li.page-item.next a, a.page-link[rel=next], a[rel=next]"),
+        "zmanga" to ThemeSpec(listOf("/advanced-search/?title={q}"), "div.flexbox2-item, div.flexbox3-item, div.animepost", "a", "a[title]", "a.next.page-numbers"),
+        "yiimanga" to ThemeSpec(listOf("/search/?s={q}"), null, null),
+        "liliana" to ThemeSpec(listOf("/search?keyword={q}"), null, null),
+        "mccms" to ThemeSpec(listOf("/search?key={q}"), null, null),
+        "mmrcms" to ThemeSpec(listOf("/search?query={q}"), "div.media", "a", null, ".pagination a[rel=next]"),
+        "keyoapp" to ThemeSpec(listOf("/series?q={q}"), null, null),
+        "wpcomics" to ThemeSpec(listOf("/tim-truyen?keyword={q}"), "div.items div.item", "a", "h3 a", "a.next-page, a[rel=next]"),
+        "masonry" to ThemeSpec(listOf("/search/post/?q={q}"), null, null)
+    )
+    private val themeCache = java.util.concurrent.ConcurrentHashMap<String, SiteProfile>()
+    fun profile(url: String): SiteProfile? {
+        val h = hostOf(url)
+        profiles.firstOrNull { it.host.containsMatchIn(h) }?.let { return it }
+        val e = SiteCatalog.find(url) ?: return null
+        val spec = themeSpecs[e.theme ?: return null] ?: return null   // site do catálogo do Mihon com tema conhecido
+        return themeCache.getOrPut(e.host) { SiteProfile(Regex(Regex.escape(e.host)), listOf(e.kind ?: Kind.COMIC), e.adult, spec.search, spec.card, spec.link, spec.title, null, spec.next) }
+    }
 
     /** Tipo que se sabe pelo site: perfil (um tipo só) ou catálogo dos repositórios do Aniyomi (todos são de anime). */
-    fun kindOfSite(url: String): Kind? = profile(url)?.kinds?.singleOrNull() ?: SiteCatalog.find(url)?.let { Kind.VIDEO }
+    fun kindOfSite(url: String): Kind? = profile(url)?.kinds?.singleOrNull() ?: SiteCatalog.find(url)?.kind
     fun adultSite(url: String): Boolean = profile(url)?.adult ?: SiteCatalog.find(url)?.adult ?: false
 
     /** Modelos de busca: os do perfil primeiro; depois os das famílias de site mais comuns (WordPress, Madara, DLE, Zoro...). */
@@ -345,6 +371,47 @@ object Engines {
             out += "https://$sub.gold-usergeneratedcontent.net/$base$gi/$h.webp".also { Net.noteImageRef(it, "https://hitomi.la/") }
         }
         return out.takeIf { it.isNotEmpty() }
+    }
+
+    // ----- Madara (224 sites do Mihon): a lista de capítulos chega por AJAX -----
+    private fun madaraId(d: Document): String? =
+        d.selectFirst("[id^=manga-chapters-holder]")?.attr("data-id")?.takeIf { it.isNotBlank() }
+            ?: d.selectFirst("input.rating-post-id")?.attr("value")?.takeIf { it.isNotBlank() }
+            ?: d.selectFirst("a[data-post]")?.attr("data-post")?.takeIf { it.isNotBlank() }
+            ?: Regex("[?&]p=(\\d+)").find(d.selectFirst("link[rel=shortlink]")?.attr("href").orEmpty())?.groupValues?.get(1)
+            ?: d.selectFirst("#manga-reading-nav-head[data-id]")?.attr("data-id")?.takeIf { it.isNotBlank() }
+    private fun ajaxPost(url: String, form: Map<String, String>, referer: String): Document? = try {
+        val body = FormBody.Builder().apply { form.forEach { (k, v) -> add(k, v) } }.build()
+        Net.http.newCall(Request.Builder().url(url).header("User-Agent", Net.UA).header("Referer", referer).header("X-Requested-With", "XMLHttpRequest").post(body).build()).execute().use { r ->
+            if (!r.isSuccessful) null else {
+                val t = r.body?.string().orEmpty().trim()
+                val html = if (t.startsWith("{")) { val j = JSONObject(t); j.optJSONObject("data")?.optString("html")?.takeIf { it.isNotBlank() } ?: j.optString("html") } else t
+                if (html.isBlank()) null else org.jsoup.Jsoup.parse(html, referer)
+            }
+        }
+    } catch (e: Exception) { null }
+    /** Página da obra num site Madara, com a lista de capítulos ainda vazia -> pede a lista ao servidor, como a extensão do Mihon faz. */
+    fun madaraChapters(d: Document, pageUrl: String): Document? {
+        val madara = d.selectFirst("[id^=manga-chapters-holder], .wp-manga-chapter, script#wp-manga-js-extra, input.rating-post-id") != null || d.html().contains("wp-manga")
+        if (!madara) return null
+        val origin = pageUrl.substringBefore("://") + "://" + pageUrl.substringAfter("://").substringBefore('/')
+        val base = pageUrl.substringBefore('?').trimEnd('/'); val id = madaraId(d)
+        val tries = listOf<() -> Document?>(
+            { ajaxPost("$base/ajax/chapters/", emptyMap(), pageUrl) },
+            { id?.let { ajaxPost("$origin/wp-admin/admin-ajax.php", mapOf("action" to "manga_get_chapters", "manga" to it), pageUrl) } },
+            { id?.let { ajaxPost("$origin/wp-admin/admin-ajax.php", mapOf("action" to "wp-manga-get-chapters", "manga_id" to it, "offset" to "0"), pageUrl) } })
+        for (t in tries) { val r = t(); if (r != null && r.select("li.wp-manga-chapter a, a[href*=chapter], a[href*=capitulo]").isNotEmpty()) return r }
+        return null
+    }
+    /** MangaThemesia (107 sites): as páginas vêm num script ts_reader.run({"images":[...]}). */
+    fun scriptImages(d: Document): List<String>? {
+        for (s in d.select("script")) {
+            val t = s.data(); if (!t.contains("ts_reader")) continue
+            val arr = Regex("\"images\"\\s*:\\s*\\[(.*?)\\]", RegexOption.DOT_MATCHES_ALL).find(t)?.groupValues?.get(1) ?: continue
+            val urls = Regex("\"(https?:[^\"]+)\"").findAll(arr).map { it.groupValues[1].replace("\\/", "/") }.toList()
+            if (urls.size >= 2) return urls
+        }
+        return null
     }
 
     // ----- imagens/páginas de itens de sites conhecidos -----

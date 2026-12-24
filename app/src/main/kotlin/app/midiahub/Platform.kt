@@ -538,49 +538,6 @@ AdBlock.intercept(request, siteHost)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private val renderGate = kotlinx.coroutines.sync.Semaphore(2)   // no máximo dois navegadores invisíveis ao mesmo tempo
-
-    /**
-     * Abre a página num navegador invisível, deixa o JavaScript montar o conteúdo e devolve o HTML pronto.
-     * Espera a página carregar e o conteúdo parar de mudar (ou até [maxMs]); não baixa imagens (mais rápido) e bloqueia propaganda.
-     * Se o site mostrar uma verificação de robô, o HTML devolvido é o da verificação: o app não tenta passar por ela.
-     */
-    @SuppressLint("SetJavaScriptEnabled")
-    suspend fun render(url: String, cookie: String, maxMs: Long = 20_000L): Result? = renderGate.withPermit { withContext(Dispatchers.Main) {
-        val wv = WebView(appCtx)
-        val loaded = Channel<String>(Channel.UNLIMITED)
-        try {
-            with(wv.settings) {
-                javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Net.UA
-                setSupportMultipleWindows(false); javaScriptCanOpenWindowsAutomatically = false
-                loadsImagesAutomatically = false
-            }
-            val siteHost = Uri.parse(url).host?.removePrefix("www.") ?: ""
-            if (cookie.isNotBlank()) { val cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cookie.split(";").forEach { cm.setCookie(url, it.trim()) }; cm.flush() }
-            fun sameSite(h: String?): Boolean { val x = h?.removePrefix("www.") ?: return false; return x == siteHost || x.endsWith(".$siteHost") || siteHost.endsWith(".$x") }
-            wv.webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, u: String) { loaded.trySend(u) }
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = !sameSite(request.url.host)
-                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = AdBlock.intercept(request, siteHost)
-            }
-            wv.loadUrl(url)
-            withTimeoutOrNull(maxMs) { loaded.receive() } ?: return@withContext null
-            var lastKey = ""; var stable = 0; val t0 = SystemClock.uptimeMillis()
-            while (SystemClock.uptimeMillis() - t0 < maxMs - 4000L) {
-                delay(500)
-                val raw = dec(eval(wv, "document.readyState+'~~'+document.querySelectorAll('a[href]').length+'~~'+document.querySelectorAll('img').length+'~~'+(document.body?document.body.innerText.length:0)"))
-                val p = raw.split("~~"); if (p.size < 4 || p[0] != "complete") continue
-                val key = p[1] + "~" + p[2] + "~" + p[3]
-                if (key == lastKey) stable++ else { stable = 0; lastKey = key }
-                if (stable >= 2 && SystemClock.uptimeMillis() - t0 > 1500) break
-            }
-            val finalUrl = dec(eval(wv, "location.href"))
-            val html = dec(eval(wv, "document.documentElement.outerHTML"))
-            if (html.isBlank()) null else Result(html, finalUrl.ifBlank { url })
-        } catch (e: Exception) { null }
-        finally { try { wv.stopLoading(); wv.destroy() } catch (e: Exception) { } }
-    } }
-
     suspend fun search(base: String, q: String, cookie: String): Result? = withContext(Dispatchers.Main) {
         val wv = WebView(appCtx)
         val loaded = Channel<String>(Channel.UNLIMITED)

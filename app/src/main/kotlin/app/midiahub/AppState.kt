@@ -199,6 +199,8 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     private suspend fun doSync() {
         if (!backend.loggedIn()) return
         if (!avatarTried) { avatarTried = true; restoreAvatarPhoto() }   // uma vez por abertura do app
+        val errs = ErrorLog.drain()   // problemas de busca/leitura desde a última rodada: sobem para a nuvem (tabela app_errors)
+        if (errs.isNotEmpty()) { val ok = try { backend.cloudSendErrors(errs) } catch (e: Exception) { false }; if (!ok) ErrorLog.requeue(errs) }
         syncMsg = "Sincronizando…"
         syncMsg = try { val r = backend.cloudSync(); dirty = false; r.msg }   // o que falhou é reenviado na próxima rodada (a cada ~2 min ou ao mexer em algo)
         catch (e: java.io.IOException) { "Sem conexão com a nuvem (${e.javaClass.simpleName}): as alterações ficam pendentes e sobem sozinhas quando a conexão voltar." }

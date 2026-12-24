@@ -64,7 +64,7 @@ class AndroidSecrets(private val ctx: Context) : SecretStore {
 
 class MidiaApp : Application() {
     override fun onCreate() {
-        super.onCreate(); WebSearch.appCtx = applicationContext; Net.renderer = { u, ck -> kotlinx.coroutines.runBlocking { WebSearch.render(u, ck) }?.let { it.html to it.url } }; DownloadCenter.appCtx = applicationContext
+        super.onCreate(); WebSearch.appCtx = applicationContext; Net.renderer = { u, ck -> kotlinx.coroutines.runBlocking { WebSearch.render(u, ck, expand = true) }?.let { it.html to it.url } }; DownloadCenter.appCtx = applicationContext
         Config.APP_VERSION = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "0" } catch (e: Throwable) { "0" }
         try { File(File(filesDir, "data"), "updates").listFiles()?.forEach { it.delete() } } catch (e: Throwable) { }   // o APK da atualização já foi usado
         // se o app fechar sozinho, guarda o erro: na próxima abertura ele aparece na tela, para copiar e mandar

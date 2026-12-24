@@ -14,13 +14,28 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
+      - name: Ler a versão e decidir se lança a release sozinho
+        id: v
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          TAG="v$V"; REL=false
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            REL=true
+          elif [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null 2>&1; then
+              echo "A tag $TAG já existe: só compila (o APK fica nos artefatos da execução)."
+            else
+              REL=true; echo "Versão nova $TAG: o fluxo cria a tag e a release sozinho (não precisa mandar tag)."
+            fi
+          fi
+          echo "ver=$V" >> "$GITHUB_OUTPUT"; echo "tag=$TAG" >> "$GITHUB_OUTPUT"; echo "release=$REL" >> "$GITHUB_OUTPUT"
       - name: Conferir se a tag bate com a versão do app
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           if [ "v$V" != "${{ github.ref_name }}" ]; then echo "A tag ${{ github.ref_name }} é diferente do versionName $V em app/build.gradle.kts"; exit 1; fi
-      - name: Exigir a chave nas versões (tag)
-        if: startsWith(github.ref, 'refs/tags/v') && env.KEYSTORE_B64 == ''
+      - name: Exigir a chave nas versões (release)
+        if: steps.v.outputs.release == 'true' && env.KEYSTORE_B64 == ''
         run: |
           echo "::error::O segredo KEYSTORE_BASE64 não existe ou está vazio. Sem ele o APK sairia com a chave de teste e não atualizaria o app já instalado."
           exit 1
@@ -55,11 +70,14 @@ jobs:
           ANITECA_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           ANITECA_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
       - name: Dar o nome do APK
-        run: cp app/build/outputs/apk/release/*.apk "Aniteca-${{ github.ref_name }}.apk"
+        run: cp app/build/outputs/apk/release/*.apk "Aniteca-${{ steps.v.outputs.tag }}.apk"
       - uses: actions/upload-artifact@v4
         with: { name: Aniteca-apk, path: 'Aniteca-*.apk' }
-      - if: startsWith(github.ref, 'refs/tags/v')
+      - if: steps.v.outputs.release == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.v.outputs.tag }}
           files: 'Aniteca-*.apk'
           body_path: RELEASE_NOTES.md

@@ -111,6 +111,7 @@ interface Backend {
     /** Chama uma função de amizades no banco da nuvem. */
     suspend fun cloudRpc(name: String, args: String): Pair<Int, String>
     suspend fun cloudSetAvatar(emoji: String, color: Long)
+    suspend fun cloudSendErrors(items: List<ErrorLog.Entry>): Boolean
     suspend fun cloudUploadAvatar(jpeg: ByteArray): String?
     suspend fun cloudDeleteAvatar()
     suspend fun cloudFetchAvatar(uid: String, etag: String?): AvatarFetch?

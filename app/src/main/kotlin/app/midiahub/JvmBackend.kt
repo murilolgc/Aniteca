@@ -105,7 +105,14 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         if (hits.isEmpty()) return null
         return SearchOut(PageResult(hits, Net.nextPage(d, w.url)), Net.templateFrom(w.url, q) ?: s.searchTemplate)
     }
-    override suspend fun search(s: Source, q: String): SearchOut {
+    /** Roda a ação e anota na nuvem (ErrorLog) quando dá erro ou volta vazia, para o problema poder ser lido depois. */
+    private inline fun <T> watch(kind: String, source: String?, page: String?, query: String?, isEmpty: (T) -> Boolean, detail: String? = null, block: () -> T): T = try {
+        block().also { if (isEmpty(it)) ErrorLog.report(kind + "_vazio", source, page, query, detail) }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { ErrorLog.report(kind + "_erro", source, page, query, e.javaClass.simpleName + ": " + (e.message ?: "")); throw e }
+
+    override suspend fun search(s: Source, q: String): SearchOut = watch("busca", s.baseUrl, null, q, { it: SearchOut -> it.page.hits.isEmpty() },
+        "modelo=${s.searchTemplate}; navegador=${s.browserSearch}; tipo=${s.kind}") { searchInner(s, q) }
+    private suspend fun searchInner(s: Source, q: String): SearchOut {
         val ck = cookieFor(s.baseUrl)
         if (s.browserSearch || Engines.profile(s.baseUrl)?.render == true) viaBrowser(s, q, ck)?.let { return it }   // site de JavaScript: direto pela barra do site
         val (p, t) = io { Net.smartSearch(s.searchTemplate, s.baseUrl, q, ck) }
@@ -121,17 +128,17 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun countContent(item: Item): Int = io { Net.countContent(item.pageUrl, item.kind, cookieFor(item.pageUrl)) }
     override suspend fun guardImage(url: String, referer: String): Boolean = io { NsfwGuard.imageAdult(url, referer) }
     override suspend fun itemLooksAdult(url: String) = io { Net.itemLooksAdult(url, cookieFor(url)) }
-    override suspend fun episodes(pageUrl: String) = io { Net.episodes(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun episodes(pageUrl: String): List<Episode> = watch("episodios", null, pageUrl, null, { it: List<Episode> -> it.isEmpty() }) { io { Net.episodes(pageUrl, cookieFor(pageUrl)) } }
     override suspend fun analyze(base: String) = io { Net.analyze(base, cookieFor(base)) }
     override suspend fun collectPaged(pageUrl: String) = io { Net.collectPaged(pageUrl, cookieFor(pageUrl)) }
     override suspend fun renderedHtml(url: String): String? = WebSearch.render(url, cookieFor(url), expand = true)?.html   // sempre abre "View All / Ver tudo / Carregar mais" antes de ler
-    override suspend fun resolveImages(pageUrl: String) = io { Net.resolveImages(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun resolveImages(pageUrl: String): List<String> = watch("imagens", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolveImages(pageUrl, cookieFor(pageUrl)) } }
     override fun cookieHeader(url: String) = cookieFor(url)
     override suspend fun browse(url: String) = io { Net.browse(url, cookieFor(url)) }
-    override suspend fun loadPage(url: String) = io { Net.page(url, cookieFor(url)) }
+    override suspend fun loadPage(url: String): PageResult = watch("pagina", null, url, null, { it: PageResult -> it.hits.isEmpty() }) { io { Net.page(url, cookieFor(url)) } }
     override suspend fun discoverCategories(base: String) = io { Net.discoverCategories(base, cookieFor(base)) }
     override suspend fun resolveVideo(pageUrl: String) = io { Net.resolveVideo(pageUrl, cookieFor(pageUrl)) }
-    override suspend fun resolvePages(pageUrl: String) = io { Net.resolvePages(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun resolvePages(pageUrl: String): List<String> = watch("paginas", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolvePages(pageUrl, cookieFor(pageUrl)) } }
     override suspend fun thumbLoads(url: String, referer: String): Boolean = io { Thumbs.loads(url, referer) }
     override suspend fun findCover(item: Item): CoverFound = try { Covers.find(item, dir, cookieFor(item.pageUrl)) } catch (e: Exception) { CoverFound(null, false) }
     override suspend fun chapters(pageUrl: String): List<Episode> {
@@ -312,6 +319,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun cloudRecoverSend(email: String) = cloud.recoverSend(email)
     override suspend fun cloudRpc(name: String, args: String) = cloud.rpc(name, args)
     override suspend fun cloudSetAvatar(emoji: String, color: Long) = cloud.setAvatar(emoji, color)
+    override suspend fun cloudSendErrors(items: List<ErrorLog.Entry>): Boolean = cloud.sendErrors(items, try { WebSearch.appCtx.packageManager.getPackageInfo(WebSearch.appCtx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" })
     override suspend fun cloudUploadAvatar(jpeg: ByteArray): String? = cloud.uploadAvatar(jpeg)
     override suspend fun cloudDeleteAvatar() = cloud.deleteAvatar()
     override suspend fun cloudFetchAvatar(uid: String, etag: String?): AvatarFetch? = cloud.fetchAvatar(uid, etag)
