@@ -36,6 +36,8 @@ object Net {
     @Volatile var renderer: ((String, String) -> Pair<String, String>?)? = null
     /** Cookies que o navegador do app já tem para o endereço (por exemplo depois de passar um desafio de JavaScript); os motores próprios os reutilizam. */
     @Volatile var cookieProvider: ((String) -> String)? = null
+    /** O +18 está liberado no app: o navegador invisível pode confirmar portões de idade ("Habilitar conteúdo adulto"). */
+    @Volatile var adultOk: Boolean = false
     /** Como [renderer], mas também clica nos botões de player ("STREAM A", "Servidor 2"...) e deixa os players achados na página. */
     @Volatile var playRenderer: ((String, String) -> Pair<String, String>?)? = null
     fun renderedPlay(url: String, cookie: String): Document? {

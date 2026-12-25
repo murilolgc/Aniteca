@@ -1,3 +1,9 @@
+Aniteca 0.24.5
+
+- Correção: sites com portão de idade ou botão "Habilitar conteúdo adulto" (quando o +18 está liberado no app): o navegador invisível confirma o botão uma vez e lê o conteúdo.
+- Correção: páginas com "Verificação de segurança" ou "Carregando 43%" agora esperam o site terminar (até cerca de 30 segundos) em vez de ler a página de espera.
+- Melhoria: a busca pelo navegador invisível abre a página onde fica o campo de busca do site (ex.: a lista de mangás) e reconhece mais campos ("Digite o nome...").
+
 Aniteca 0.24.4
 
 - Correção: obras com grade de miniaturas numeradas (1, 2, 3...) agora usam essa grade como lista de páginas, em vez dos recomendados de baixo; se a página diz o total ("Pages 17") e mostra menos, o app clica em "Load more / View all" e relê.

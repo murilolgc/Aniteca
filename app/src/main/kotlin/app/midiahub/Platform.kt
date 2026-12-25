@@ -331,7 +331,7 @@ object WebSearch {
 
     private val FILL = """
 (function(q){
-  var sels=['input[type=search]','input[name=s]','input[name=q]','input[name=search]','input[name=query]','input[name=keyword]','input[name=term]','input[name=searchword]','input[name=story]','input[placeholder*=earch i]','input[placeholder*=usca i]','input[placeholder*=esquis i]','input[placeholder*=rocur i]','input[type=text]'];
+  var sels=['input[type=search]','input[name=s]','input[name=q]','input[name=search]','input[name=query]','input[name=keyword]','input[name=term]','input[name=searchword]','input[name=story]','input[placeholder*=earch i]','input[placeholder*=usca i]','input[placeholder*=igite i]','input[placeholder*=ome i]','input[placeholder*=esquis i]','input[placeholder*=rocur i]','input[type=text]'];
   var el=null;
   for(var i=0;i<sels.length&&!el;i++){
     var l=document.querySelectorAll(sels[i]);
@@ -533,12 +533,16 @@ AdBlock.intercept(request, siteHost)
             wv.loadUrl(url)
             withTimeoutOrNull(20000) { loaded.receive() } ?: return@withContext null
             var lastKey = ""; var stable = 0; val t0 = SystemClock.uptimeMillis()
-            while (SystemClock.uptimeMillis() - t0 < (if (expand) 30000 else 14000)) {
+            var limit = if (expand) 30000L else 14000L; var extended = false
+            while (SystemClock.uptimeMillis() - t0 < limit) {
                 eval(wv, "window.scrollTo(0, document.body.scrollHeight)")
+                if (Net.adultOk) eval(wv, AGE_GATE)   // portão de idade / "Habilitar conteúdo adulto": só quando o +18 está liberado no app
                 if (expand) { eval(wv, CLICK_MORE); delay(500) }
                 delay(700)
-                val raw = dec(eval(wv, "document.querySelectorAll('img').length+'~~'+document.querySelectorAll('a').length+'~~'+(document.body?document.body.innerText.length:0)"))
-                if (raw == lastKey) stable++ else { stable = 0; lastKey = raw }
+                val raw = dec(eval(wv, "document.querySelectorAll('img').length+'~~'+document.querySelectorAll('a').length+'~~'+(document.body?document.body.innerText.length:0)+'~~'+(/verifica[cç][aã]o de seguran[cç]a|checking your browser|just a moment|carregando\\s*\\(?\\d+%/i.test((document.body?document.body.innerText:'').slice(0,600))?1:0)"))
+                val waiting = raw.endsWith("~~1")   // verificação de segurança ou "Carregando 43%": o site ainda está trabalhando; espera mais
+                if (waiting && !extended) { extended = true; limit += 16000L }
+                if (raw == lastKey && !waiting) stable++ else { stable = 0; lastKey = raw }
                 if (stable >= 2) break
             }
             if (play) {   // botões de player: clica um por vez (o 1º clique costuma só abrir um anúncio, que aqui é bloqueado; o 2º abre o player) e guarda o endereço de cada player
@@ -559,6 +563,21 @@ AdBlock.intercept(request, siteHost)
         } catch (e: Exception) { null }
         finally { try { wv.stopLoading(); wv.destroy() } catch (e: Exception) { } }
     }
+
+    /** Portões de idade e "Habilitar conteúdo adulto": clica uma vez em cada botão cujo texto é exatamente isso. */
+    private val AGE_GATE = """
+(function(){
+  var rx=/^(habilitar conte[uú]do adulto|ativar conte[uú]do adulto|mostrar conte[uú]do adulto|liberar conte[uú]do adulto|sou maior de (18|idade).{0,20}|tenho (mais de )?18 anos.{0,20}|i am (over )?18.{0,20}|i'm (over )?18.{0,20}|i am 18 or older|enter site|enter|enable adult content|show adult content|confirmo.{0,30}18.{0,10})$/i;
+  var els=document.querySelectorAll('a,button,div[role=button],span,[onclick]'), n=0;
+  for(var i=0;i<els.length;i++){
+    var e=els[i]; var t=(e.children.length<=2?e.textContent:'').replace(/\s+/g,' ').trim();
+    if(t.length<3||t.length>50||!rx.test(t)||e.getClientRects().length==0||e.getAttribute('data-age-clicked'))continue;
+    var href=e.getAttribute('href'); if(href&&href.charAt(0)!='#'&&href.indexOf('javascript')!=0)continue;
+    try{e.setAttribute('data-age-clicked','1');e.click();n++;}catch(x){}
+  }
+  return n;
+})()
+"""
 
     /** Acha os botões de player da página e guarda em window.__appPlayers; devolve quantos são. */
     private val PLAYER_INIT = """
@@ -609,7 +628,7 @@ Array.prototype.map.call(document.querySelectorAll('iframe'),function(f){return 
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
 AdBlock.intercept(request, siteHost)
             }
-            wv.loadUrl(base)
+            wv.loadUrl(Engines.profile(base)?.entry?.let { base.trimEnd('/') + it } ?: base)   // alguns sites só têm o campo de busca numa página específica (ex.: /mangas)
             withTimeoutOrNull(20000) { loaded.receive() } ?: return@withContext null
             delay(900)
             val startHref = dec(eval(wv, "location.href"))

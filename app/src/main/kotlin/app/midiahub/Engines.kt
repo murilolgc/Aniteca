@@ -16,7 +16,8 @@ import java.util.concurrent.Executors
  */
 class SiteProfile(val host: Regex, val kinds: List<Kind>, val adult: Boolean, val search: List<String>,
     val card: String? = null, val link: String? = null, val title: String? = null, val thumb: String? = null, val next: String? = null,
-    val render: Boolean = false)   // render: site montado por JavaScript (o HTML puro vem vazio): a pesquisa vai direto pela barra do site
+    val render: Boolean = false,
+    val entry: String? = null)   // entry: página onde fica o campo de busca quando não é a inicial   // render: site montado por JavaScript (o HTML puro vem vazio): a pesquisa vai direto pela barra do site
 
 object Engines {
     private const val SCHEME = "aniteca-engine://"
@@ -39,7 +40,7 @@ object Engines {
             card = "div.thumb-list__item, div.video-thumb", link = "a.video-thumb-info__name, a.video-thumb__image-container, a[href*=/videos/]", title = "a.video-thumb-info__name", thumb = "img",
             next = "a[data-page=next], a.prev-next-list-link--next, a[rel=next]"),
         // --- sites de mangá ---
-        SiteProfile(Regex("mangadash", I), listOf(Kind.COMIC), false, listOf(SCHEME + "mangadash/search?q={q}")),
+        SiteProfile(Regex("mangadash", I), listOf(Kind.COMIC), false, listOf(SCHEME + "mangadash/search?q={q}"), entry = "/mangas"),
         SiteProfile(Regex("mangafire", I), listOf(Kind.COMIC), false, listOf("/filter?keyword={q}"),
             card = "div.unit, div.original div.inner", link = "a[href*=/manga/]", render = true),
         SiteProfile(Regex("mangaplus", I), listOf(Kind.COMIC), false, emptyList(), render = true),

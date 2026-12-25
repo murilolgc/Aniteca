@@ -146,6 +146,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     suspend fun startup() {
         AvatarCache.backend = backend
         Gate.setEmail(backend.email())   // Imagens só na conta liberada: precisa vir antes de qualquer limpeza
+        Net.adultOk = lib.settings.showAdult
         fixCoversSoon()
         val live = DownloadCenter.running
         backend.mutate { l -> if (l.items.none { it.dlStatus == "RUN" && it.pageUrl !in live }) l
@@ -827,7 +828,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         items = l.items.map { if (name in it.categories) it.copy(categories = it.categories - name, updatedMs = backend.nowMs()) else it },
         pendingDeletes = l.pendingDeletes + "categories|$name") }
 
-    fun setShowAdult(b: Boolean) = mutate(sync = false) { it.copy(settings = it.settings.copy(showAdult = b)) }
+    fun setShowAdult(b: Boolean) = mutate(sync = false) { Net.adultOk = b; it.copy(settings = it.settings.copy(showAdult = b)) }
     fun setAdultOnStart(m: String) = mutate(sync = false) { it.copy(settings = it.settings.copy(adultOnStart = m)) }
     fun setAutoDetect(b: Boolean) = mutate(sync = false) { it.copy(settings = it.settings.copy(autoDetect = b)) }
     /** Marca o item como conteúdo adulto (vai para a categoria NSFW e some quando o +18 está oculto). */
