@@ -1,3 +1,28 @@
+Aniteca 0.24.4
+
+- Correção: obras com grade de miniaturas numeradas (1, 2, 3...) agora usam essa grade como lista de páginas, em vez dos recomendados de baixo; se a página diz o total ("Pages 17") e mostra menos, o app clica em "Load more / View all" e relê.
+- Correção: visualizadores com tira de miniaturas numeradas passam a trazer as páginas; miniaturas do Drupal (/styles/.../public/) viram o arquivo original.
+- Correção: a mesma imagem em cópias (miniatura, original, versão sem JavaScript) conta uma vez só; seção "More:" e anúncios de botão ("Upload photo", "Chat now"...) saem da leitura.
+
+Aniteca 0.24.3
+
+- Correção: listas montadas aos poucos (só os cartões de cima já têm imagem) agora trazem todos os itens: o app lê todo link de vídeo da página, com título do atributo ou do próprio endereço. Antes só entravam os cartões que já tinham imagem (por isso 5 ou 12 itens).
+- Correção: cartões marcados como "assistido", "ao vivo" ou "carregando" não são mais tratados como moldes diferentes.
+- Novo: sites que só criam o player depois de clicar em "STREAM A/B", "Servidor 2" etc.: o app clica um por vez em segundo plano (anúncios e janelas extras ficam bloqueados; se o 1º clique só abre anúncio, clica de novo), junta os players achados e toca o primeiro que funcionar.
+- Melhoria: falhas ao achar vídeo sobem para a nuvem para análise.
+
+Aniteca 0.24.2
+
+- Melhoria: quando uma lista de resultados vem curta, o app manda para a nuvem a estrutura da página (moldes de cartão que se repetem, scripts, imagens; nenhum texto de conteúdo) para a causa poder ser analisada.
+
+Aniteca 0.24.1
+
+- Correção: "Ver mais / Ver tudo / Carregar mais / Show more / View all" e variantes (botões e links de JavaScript, classes load-more, view-all...) agora são clicados; o navegador invisível ganhou tamanho de tela, então botões e imagens preguiçosas passam a existir de verdade.
+- Correção: listas curtas e sem "próxima página" (rolagem infinita) são relidas com o navegador invisível; um site de vídeos adulto passa a ler a lista do JSON do script e a mudar de página.
+- Correção: na página de um filme ou episódio só vale o player DA página; carrosséis, destaques e semelhantes não entram mais (antes podia tocar outro título).
+- Melhoria: busca do MangaDash reaproveita os cookies do navegador do app, usa o navegador invisível se o site recusar a requisição simples, e aceita títulos parecidos (metade das palavras).
+- Melhoria: problemas de listas curtas e do MangaDash sobem para a nuvem com detalhes para análise.
+
 Aniteca 0.24.0
 
 - Novo: catálogo com 2.081 sites lido dos repositórios do Aniyomi (animes) e do Mihon/keiyoushi (mangás), com tipo, +18 e o TEMA de cada site (Madara, MangaThemesia, galerias de miniaturas etc.).

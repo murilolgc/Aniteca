@@ -478,17 +478,24 @@ if(document.body)document.body.style.setProperty('overflow','auto','important');
     /** Clica em "Ver mais", "Ver tudo", "Carregar mais"... (botões de JavaScript); links de verdade o app segue sozinho, então esses não são clicados. */
     private val CLICK_MORE = """
 (function(){
-  var rx=/^(ver|mostrar|exibir|carregar|load|show|view|see|expandir)\s*(mais|tudo|todos|todas|all|more)\b|^(todos|all)\s+(os\s+)?(cap[ií]tulos|chapters|epis[oó]dios)|^mais\s+cap[ií]tulos|^more\s+chapters/i;
-  var n=0, els=document.querySelectorAll('a,button,summary,span,div,li,p,[role=button]');
+  var rxA=/^(ver|mostrar|exibir|carregar|load|show|view|see|expandir|expand|leia|read|abrir|open)\s*(mais|tudo|todos|todas|todo|all|more|full|everything|completo|completa)\b/i;
+  var rxB=/^(todos|all)\s+(os\s+|as\s+)?(cap[ií]tulos|chapters|epis[oó]dios|episodes|p[aá]ginas|pages|resultados|results|v[ií]deos|videos)/i;
+  var rxC=/^(mais|more)\s*(cap[ií]tulos|chapters|epis[oó]dios|episodes|resultados|results|v[ií]deos|videos|p[aá]ginas|pages|itens|items)?\s*\.{0,3}$/i;
+  var cls='[class*="load-more" i],[class*="loadmore" i],[class*="show-more" i],[class*="showmore" i],[class*="view-all" i],[class*="viewall" i],[class*="view-more" i],[class*="read-more" i],[class*="more-btn" i],[class*="btn-more" i],[id*="load-more" i],[id*="loadmore" i],[id*="view-all" i],[id*="show-more" i],[data-action*="more" i],[data-role*="more" i]';
+  var n=0, els=document.querySelectorAll('a,button,summary,span,div,li,p,label,input[type=button],input[type=submit],[role=button],[onclick],'+cls);
   for(var i=0;i<els.length;i++){
-    var e=els[i]; var leaf=(e.children.length==0||['A','BUTTON','SUMMARY'].indexOf(e.tagName)>=0);
-    var t=(leaf?e.textContent:'').trim();
-    if(t.length<3||t.length>40||!rx.test(t)||/coment/i.test(t))continue;
+    var e=els[i]; var leaf=(e.children.length==0||['A','BUTTON','SUMMARY','LABEL'].indexOf(e.tagName)>=0);
+    var t=(e.tagName=='INPUT'?e.value:(leaf?e.textContent:'')).replace(/\s+/g,' ').trim();
+    var byCls=false; try{byCls=e.matches(cls);}catch(x){}
+    if(t.length>40||/coment|comment|login|entrar|cadastr|sign/i.test(t))continue;
+    if(!(byCls&&t.length>=2) && !(t.length>=3&&(rxA.test(t)||rxB.test(t)||rxC.test(t))))continue;
     if(e.closest&&e.closest('nav,header,footer,aside'))continue;
-    var r=e.getBoundingClientRect(); if(r.width<=0||r.height<=0)continue;
+    if(e.getClientRects().length==0)continue; var cs=window.getComputedStyle(e); if(cs.visibility=='hidden'||cs.display=='none')continue;   // vale por existir na página (o navegador invisível não tem tela)
+    if(e.disabled||e.getAttribute('aria-disabled')=='true'||e.getAttribute('data-clicked-by-app'))continue;
     var href=e.getAttribute?e.getAttribute('href'):null;
     if(href&&href.charAt(0)!='#'&&href.indexOf('javascript')!=0)continue;
-    try{e.click();n++;}catch(x){}
+    try{e.scrollIntoView({block:'center'});}catch(x){}
+    try{e.click();e.setAttribute('data-clicked-by-app',String((+e.getAttribute('data-clicked-by-app')||0)+1));n++;}catch(x){}
     if(n>=3)break;
   }
   return n;
@@ -497,10 +504,13 @@ if(document.body)document.body.style.setProperty('overflow','auto','important');
 
     /** [expand]: além de rolar até o fim, clica nos botões "Ver mais/Ver tudo/Carregar mais" até a lista parar de crescer. */
     @SuppressLint("SetJavaScriptEnabled")
-    suspend fun render(url: String, cookie: String, expand: Boolean = false): Result? = withContext(Dispatchers.Main) {
+    suspend fun render(url: String, cookie: String, expand: Boolean = false, play: Boolean = false): Result? = withContext(Dispatchers.Main) {
         val wv = WebView(appCtx)
         val loaded = Channel<String>(Channel.UNLIMITED)
         try {
+            // sem tela, o navegador não faz o layout: dá um tamanho de celular para os botões e as imagens "preguiçosas" existirem de verdade
+            wv.measure(android.view.View.MeasureSpec.makeMeasureSpec(1080, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(2200, android.view.View.MeasureSpec.EXACTLY))
+            wv.layout(0, 0, 1080, 2200)
             with(wv.settings) {
                 javaScriptEnabled = true; domStorageEnabled = true; userAgentString = Net.UA
                 setSupportMultipleWindows(false); javaScriptCanOpenWindowsAutomatically = false
@@ -531,11 +541,48 @@ AdBlock.intercept(request, siteHost)
                 if (raw == lastKey) stable++ else { stable = 0; lastKey = raw }
                 if (stable >= 2) break
             }
+            if (play) {   // botões de player: clica um por vez (o 1º clique costuma só abrir um anúncio, que aqui é bloqueado; o 2º abre o player) e guarda o endereço de cada player
+                val total = dec(eval(wv, PLAYER_INIT)).toIntOrNull() ?: 0
+                val found = LinkedHashSet<String>()
+                for (i in 0 until minOf(total, 6)) {
+                    for (attempt in 0 until 2) {
+                        eval(wv, "window.__appClickPlayer($i)"); delay(1500)
+                        val before = found.size
+                        dec(eval(wv, COLLECT_IFRAMES)).split("\n").filter { it.startsWith("http") }.forEach { found.add(it) }
+                        if (found.size > before) break
+                    }
+                }
+                if (found.isNotEmpty()) eval(wv, "(function(){var c=document.createElement('div');c.id='app-embeds';" + found.joinToString("") { "var f=document.createElement('iframe');f.setAttribute('data-src'," + org.json.JSONObject.quote(it) + ");c.appendChild(f);" } + "document.body.appendChild(c);return 1})()")
+            }
             val html = dec(eval(wv, "document.documentElement.outerHTML"))
             if (html.isBlank()) null else Result(html, dec(eval(wv, "location.href")).ifBlank { url })
         } catch (e: Exception) { null }
         finally { try { wv.stopLoading(); wv.destroy() } catch (e: Exception) { } }
     }
+
+    /** Acha os botões de player da página e guarda em window.__appPlayers; devolve quantos são. */
+    private val PLAYER_INIT = """
+(function(){
+  var rx=/^(stream|play|player|server|servidor|assistir|watch|reproduzir|op[cç][aã]o|option)\b/i;
+  var cls='[class*="player-btn" i],[class*="btn-iframe" i],[class*="iframe-btn" i],[class*="server-btn" i],[class*="server-item" i],[data-iframe],[data-server],[data-player]';
+  var els=document.querySelectorAll('a,button,li,div,span,[role=button],'+cls), out=[];
+  for(var i=0;i<els.length;i++){
+    var e=els[i]; var t=(e.children.length<=1?e.textContent:'').replace(/\s+/g,' ').trim();
+    var byCls=false; try{byCls=e.matches(cls);}catch(x){}
+    if(!((t.length>=3&&t.length<=30&&rx.test(t))||(byCls&&t.length<=30)))continue;
+    if(e.getClientRects().length==0)continue;
+    var href=e.getAttribute('href'); if(href&&href.charAt(0)!='#'&&href.indexOf('javascript')!=0)continue;
+    if(out.some(function(o){return o.contains(e)||e.contains(o);}))continue;
+    out.push(e);
+  }
+  window.__appPlayers=out;
+  window.__appClickPlayer=function(i){var e=window.__appPlayers[i]; if(!e)return; try{e.scrollIntoView({block:'center'});}catch(x){} try{e.click();}catch(x){}};
+  return out.length;
+})()
+"""
+    private val COLLECT_IFRAMES = """
+Array.prototype.map.call(document.querySelectorAll('iframe'),function(f){return f.src||f.getAttribute('data-src')||'';}).filter(function(s){return /^https?:/.test(s);}).join('\n')
+"""
 
     @SuppressLint("SetJavaScriptEnabled")
     suspend fun search(base: String, q: String, cookie: String): Result? = withContext(Dispatchers.Main) {

@@ -119,7 +119,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         if (s.browserSearch || p.hits.any { Rel.score(q, it.title) > 0 }) return SearchOut(p, t)
         return viaBrowser(s, q, ck) ?: SearchOut(p, t)
     }
-    override suspend fun resolveVideos(pageUrl: String) = io { Net.resolveVideos(pageUrl, cookieFor(pageUrl)) }
+    override suspend fun resolveVideos(pageUrl: String): List<String> = watch("video", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolveVideos(pageUrl, cookieFor(pageUrl)) } }
     override suspend fun videoQualities(pageUrl: String): List<Int> = io { Net.qualities(pageUrl, cookieFor(pageUrl)) }
     override suspend fun issueChapters(pageUrl: String): List<Episode> = io { runCatching { Net.issueEpisodes(pageUrl, cookieFor(pageUrl)) }.getOrDefault(emptyList()) }
     override suspend fun guard(hits: List<Hit>, referer: String): List<Hit> = io { NsfwGuard.analyzeHits(hits, referer) }
@@ -136,6 +136,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override fun cookieHeader(url: String) = cookieFor(url)
     override suspend fun browse(url: String) = io { Net.browse(url, cookieFor(url)) }
     override suspend fun loadPage(url: String): PageResult = watch("pagina", null, url, null, { it: PageResult -> it.hits.isEmpty() }) { io { Net.page(url, cookieFor(url)) } }
+        .also { if (it.hits.size in 1..16 && it.next == null) ErrorLog.report("pagina_curta", null, url, null, "itens=${it.hits.size}; sem próxima página") }
     override suspend fun discoverCategories(base: String) = io { Net.discoverCategories(base, cookieFor(base)) }
     override suspend fun resolveVideo(pageUrl: String) = io { Net.resolveVideo(pageUrl, cookieFor(pageUrl)) }
     override suspend fun resolvePages(pageUrl: String): List<String> = watch("paginas", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolvePages(pageUrl, cookieFor(pageUrl)) } }

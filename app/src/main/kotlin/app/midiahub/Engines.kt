@@ -102,6 +102,52 @@ object Engines {
     }
 
     /**
+     * Listas montadas aos poucos (XHamster): só os cartões de cima já têm imagem quando a página chega; os de baixo são só o link.
+     * Então lê TODO link /videos/<nome> da página, com o título do atributo/texto ou, se não houver, do próprio endereço.
+     */
+    fun videoLinkCards(d: Document, base: String): List<Hit> {
+        if (!Regex("xhamster|xhms|xhopen|xhvid", I).containsMatchIn(hostOf(base))) return emptyList()
+        val label = Regex("^(?:watched|live|hd|4k|uhd|vr|[0-9:]+|[0-9.,]+\\s*[km]?\\s*views?)$", I)
+        class Acc(var title: String?, var thumb: String?)
+        val acc = LinkedHashMap<String, Acc>()
+        for (a in d.select("a[href*=/videos/]")) {
+            val href = a.absUrl("href").substringBefore('#').substringBefore('?').trimEnd('/')
+            if (!Regex("^https?://[^/]+/videos/[^/]+$").matches(href)) continue
+            val img = a.selectFirst("img") ?: a.parent()?.selectFirst("img")
+            val txt = a.text().trim()
+            val explicit = a.attr("title").ifBlank { a.attr("aria-label") }.ifBlank { txt.takeIf { it.length >= 4 && !label.matches(it) }.orEmpty() }.ifBlank { img?.attr("alt").orEmpty() }.trim()
+            val cur = acc.getOrPut(href) { Acc(null, null) }
+            if (cur.title == null && explicit.isNotBlank()) cur.title = explicit
+            if (cur.thumb == null) cur.thumb = thumbOf(img)
+        }
+        return acc.map { (href, v) ->
+            val slug = href.substringAfterLast('/').replace(Regex("-xh\\w+$", I), "").replace('-', ' ').trim().replaceFirstChar { it.uppercase() }
+            Hit(v.title ?: slug.ifBlank { "Sem título" }, href, v.thumb, true, Kind.VIDEO, null, emptyList())
+        }
+    }
+
+    /**
+     * Sites que trazem a lista num JSON dentro de um script (window.initials...) e mostram só uma parte no HTML:
+     * pega cada "pageURL" com o "title" e a "thumbURL" mais próximos. Lista vazia = o site não é assim.
+     */
+    fun scriptCards(d: Document, base: String): List<Hit> {
+        if (!Regex("xhamster|xhms|xhopen|xhvid", I).containsMatchIn(hostOf(base))) return emptyList()   // por ora só para quem se sabe que faz isso
+        val str = "\"((?:[^\"\\\\]|\\\\.)*)\""
+        val out = LinkedHashMap<String, Hit>()
+        for (sc in d.select("script")) {
+            val t = sc.data(); if (!t.contains("pageURL")) continue
+            for (m in Regex("\"pageURL\"\\s*:\\s*" + str).findAll(t)) {
+                val url = m.groupValues[1].replace("\\/", "/"); if (!url.startsWith("http") || !url.contains("/videos/")) continue
+                val near = t.substring(maxOf(0, m.range.first - 900), minOf(t.length, m.range.last + 900))
+                val title = Regex("\"title\"\\s*:\\s*" + str).findAll(near).lastOrNull()?.groupValues?.get(1)?.replace("\\\"", "\"")?.replace("\\/", "/") ?: continue
+                val th = Regex("\"(?:thumbURL|imageURL|thumb)\"\\s*:\\s*" + str).find(near)?.groupValues?.get(1)?.replace("\\/", "/")
+                out.putIfAbsent(url, Hit(title, url, th?.takeIf { it.startsWith("http") }, true, Kind.VIDEO, null, emptyList()))
+            }
+        }
+        return out.values.toList()
+    }
+
+    /**
      * Próxima página quando o site não mostra link: Gelbooru (pid soma a quantidade da página), Danbooru/Moebooru (page=N+1) e WordPress (/page/2/?s=...).
      * Só chamada quando a página trouxe resultados e nenhum link de próxima foi achado.
      */
@@ -116,6 +162,11 @@ object Engines {
         if (Regex("/posts?(\\?|/|$)|/post/index").containsMatchIn(u)) {
             val pg = num("page") ?: 1
             return if (Regex("[?&]page=").containsMatchIn(u)) u.replace(Regex("([?&]page=)\\d+"), "\$1" + (pg + 1)) else u + (if ('?' in u) "&" else "?") + "page=" + (pg + 1)
+        }
+        if (Regex("xhamster|xhms|xhopen|xhvid", I).containsMatchIn(hostOf(u))) {   // busca: ?page=N ; listas: /N no fim
+            val pg = num("page") ?: 1
+            return if (u.contains("/search/")) (if (Regex("[?&]page=").containsMatchIn(u)) u.replace(Regex("([?&]page=)\\d+"), "\$1" + (pg + 1)) else u + (if ('?' in u) "&" else "?") + "page=" + (pg + 1))
+            else { val m = Regex("^(.*?)(?:/(\\d+))?(\\?.*)?$").find(u); val cur = m?.groupValues?.get(2)?.toIntOrNull() ?: 1; (m?.groupValues?.get(1) ?: u).trimEnd('/') + "/" + (cur + 1) + (m?.groupValues?.get(3) ?: "") }
         }
         if (Regex("[?&]s=").containsMatchIn(u) && !u.contains("/page/")) {
             val origin = u.substringBefore("://") + "://" + u.substringAfter("://").substringBefore('/')
@@ -161,6 +212,7 @@ object Engines {
     /** Troca a miniatura pela imagem inteira: "-300x200.jpg" (WordPress) e "12t.jpg" (galerias de miniaturas). */
     fun fullSize(u: String): String {
         var x = u
+        x = x.replace(Regex("/styles/[^/]+/public/"), "/").replace(Regex("\\?itok=[^&]*&?"), "?").trimEnd('?')   // Drupal: troca "miniatura" pelo arquivo original
         x = x.replace(Regex("-\\d{2,4}x\\d{2,4}(?=\\.(?:jpe?g|png|webp|gif)(?:\\?.*)?$)", I), "")
         x = x.replace(Regex("/(\\d+)t\\.(jpe?g|png|webp|gif)(\\?.*)?$", I), "/\$1.\$2")
         return x
@@ -169,8 +221,10 @@ object Engines {
     // ---------- motores próprios (sites montados por JavaScript: Hitomi e Nozomi) ----------
     private val pool = Executors.newFixedThreadPool(8)
     private const val LTN = "https://ltn.gold-usergeneratedcontent.net"
-    private fun get(url: String, referer: String, range: String? = null): okhttp3.Response =
-        Net.http.newCall(Request.Builder().url(url).header("User-Agent", Net.UA).header("Referer", referer).apply { if (range != null) header("Range", range) }.build()).execute()
+    private fun get(url: String, referer: String, range: String? = null): okhttp3.Response {
+        val ck = try { Net.cookieProvider?.invoke(url).orEmpty() } catch (e: Exception) { "" }   // cookies que o navegador do app já ganhou do site
+        return Net.http.newCall(Request.Builder().url(url).header("User-Agent", Net.UA).header("Referer", referer).apply { if (range != null) header("Range", range); if (ck.isNotBlank()) header("Cookie", ck) }.build()).execute()
+    }
     private fun text(url: String, referer: String): String = get(url, referer).use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
@@ -208,7 +262,13 @@ object Engines {
     @Volatile private var mdParam: String? = null
     @Volatile private var mdCat: Pair<Long, List<Hit>>? = null
     private fun norm(s: String): String = java.text.Normalizer.normalize(s.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-    private fun mdGet(url: String): Document? = try { get(url, "$MD/").use { r -> if (!r.isSuccessful) null else org.jsoup.Jsoup.parse(r.body?.string().orEmpty(), url) } } catch (e: Exception) { null }
+    private fun mdBlocked(d: Document): Boolean = mdCards(d).isEmpty() && d.select("a[href]").size < 15
+    /** Lê a página; se o site recusar a requisição simples (verificação/JavaScript), o navegador invisível passa o desafio e os cookies ficam para as próximas. */
+    private fun mdGet(url: String): Document? {
+        val plain = try { get(url, "$MD/").use { r -> if (!r.isSuccessful) null else org.jsoup.Jsoup.parse(r.body?.string().orEmpty(), url) } } catch (e: Exception) { null }
+        if (plain != null && !mdBlocked(plain)) return plain
+        return Net.rendered(url, "")?.takeIf { !mdBlocked(it) }
+    }
     private fun mdIsList(url: String): Boolean { if (hostOf(url) != "mangadash.net") return false; val path = url.substringAfter("mangadash.net").substringBefore('?').trimEnd('/'); return path == "" || path == "/mangas" }
     private fun mdMaxPage(d: Document): Int = d.select("a[href*=page=]").mapNotNull { Regex("[?&]page=(\\d+)").find(it.attr("href"))?.groupValues?.get(1)?.toIntOrNull() }.maxOrNull() ?: 1
     private fun mdNext(q: String, n: Int) = SCHEME + "mangadash/search?q=" + enc(q) + "&page=" + n
@@ -218,7 +278,7 @@ object Engines {
         val out = LinkedHashMap<String, Hit>()
         for (a in d.select("a[href*=/manga/]")) {
             val href = a.absUrl("href").substringBefore('#').substringBefore('?').trimEnd('/')
-            if (!Regex("^https?://[^/]+/manga/\\d+-[^/]+$").matches(href)) continue
+            if (!Regex("^https?://[^/]+/manga/[^/?#]+$").matches(href)) continue
             val img = a.selectFirst("img")
             val fromAlt = img?.attr("alt").orEmpty().removePrefix("Capa do mangá ").substringBefore(" - Acompanhe").substringBefore(" - Ver detalhes").trim()
             val fromTitle = a.attr("title").removePrefix("Ler ").trim()
@@ -267,7 +327,11 @@ object Engines {
         if (win != null) { mdParam = win.param; return PageResult(win.hits, if (win.maxPage > page) mdNext(q, page + 1) else null) }
         // 2) não achou o parâmetro (ou o site não filtra): procura o título no catálogo inteiro, que o app lê e guarda por 15 minutos
         val full = norm(t)
-        val found = mdCatalog().filter { h -> val n = norm(h.title); toks.all { n.contains(it) } }.sortedBy { h -> val n = norm(h.title); if (n == full) 0 else if (n.startsWith(full)) 1 else 2 }
+        val need = if (toks.size <= 2) toks.size else (toks.size + 1) / 2   // 1-2 palavras: todas; mais: metade (títulos em inglês/japonês mudam as palavras)
+        val cat = mdCatalog()
+        val found = cat.map { h -> val n = norm(h.title); h to toks.count { n.contains(it) } }.filter { it.second >= need }
+            .sortedWith(compareBy({ p -> val n = norm(p.first.title); if (n == full) 0 else if (n.startsWith(full)) 1 else 2 }, { p -> -p.second })).map { it.first }
+        if (found.isEmpty()) ErrorLog.report("mangadash_sem_resultado", MD, null, q, "catalogo=${cat.size}; parametro=$mdParam; palavras=${toks.size}")
         val per = 24; val from = (page - 1) * per
         if (from >= found.size) return PageResult(emptyList(), null)
         return PageResult(found.drop(from).take(per), if (from + per < found.size) mdNext(q, page + 1) else null)
