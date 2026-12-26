@@ -1,3 +1,7 @@
+Aniteca 0.24.8
+
+- Correção: filmes e outros conteúdos de um episódio só, em que a página tem apenas o botão "Assistir", agora abrem: o app entra na página do player.
+
 Aniteca 0.24.7
 
 - Busca e abertura de itens usam todas as camadas (HTML, página montada no navegador invisível e barra de pesquisa do site). A busca fica mais lenta.

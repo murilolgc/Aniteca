@@ -686,9 +686,34 @@ object Net {
         Social.videos(pageUrl)?.let { return it }
         var plain = try { scanVideos(pageUrl, cookie, null) } catch (e: Exception) { if (!full) throw e else emptyList() }
         if (full) rendered(pageUrl, cookie)?.let { rd -> plain = (plain + try { scanVideos(pageUrl, cookie, rd) } catch (e: Exception) { emptyList() }).distinct() }
-        if (plain.isNotEmpty() || playRenderer == null) return plain
-        val d = renderedPlay(pageUrl, cookie) ?: return plain   // o player só nasce depois de clicar no botão: o navegador invisível clica (anúncios ficam bloqueados) e devolve a página com os players
-        return scanVideos(pageUrl, cookie, d)
+        if (plain.isEmpty() && playRenderer != null) renderedPlay(pageUrl, cookie)?.let { plain = scanVideos(pageUrl, cookie, it) }   // o player só nasce depois de clicar no botão: o navegador invisível clica (anúncios ficam bloqueados) e devolve a página com os players
+        if (plain.isNotEmpty()) return plain
+        // filme (conteúdo de um episódio só): a página tem só o botão "Assistir" e o player fica na página seguinte
+        val watch = try { watchLink(pageUrl, cookie) } catch (e: Exception) { null } ?: return plain
+        var found = try { scanVideos(watch, cookie, null) } catch (e: Exception) { emptyList() }
+        if (found.isEmpty() && playRenderer != null) renderedPlay(watch, cookie)?.let { found = scanVideos(watch, cookie, it) }
+        return found
+    }
+
+    private val watchRx = Regex("^\\W*(?:assistir(?: ao?)?(?: (?:o )?filme| online| agora| (?:dublado|legendado))*|ver (?:o )?filme(?: online)?|filme completo|watch(?: (?:now|movie|online|full movie))*)\\W*$", RegexOption.IGNORE_CASE)
+    private val oneEpRx = Regex("(?:epis[oó]dio|episode|\\bfilme\\b|\\bmovie\\b)", RegexOption.IGNORE_CASE)
+
+    /**
+     * O único link "de assistir" da página de um filme/especial (botão "Assistir", ou um só "Episódio 1"), ou null.
+     * Série não entra: com 2+ episódios na página (mesmo montada por JavaScript) o app mostra a lista.
+     */
+    fun watchLink(pageUrl: String, cookie: String): String? {
+        val d = Content.clean(html(pageUrl, cookie))   // sem semelhantes, populares e menus
+        val here = pageUrl.substringBefore('#').trimEnd('/')
+        val links = d.select("a[href]").filter { a ->
+            val h = a.absUrl("href").substringBefore('#')
+            h.startsWith("http") && !inAd(a) && hostOf(h) == hostOf(pageUrl) && h.trimEnd('/') != here && !Content.isTaxonomyUrl(h) && !AdBlock.isAdUrl(h)
+        }
+        fun only(l: List<org.jsoup.nodes.Element>) = l.map { it.absUrl("href").substringBefore('#') }.distinct().singleOrNull()
+        val found = only(links.filter { watchRx.matches(it.text().trim()) })
+            ?: only(links.filter { val t = it.text().trim(); t.length in 1..60 && oneEpRx.containsMatchIn(t) && oneEpRx.containsMatchIn(it.absUrl("href")) })
+            ?: return null
+        return found.takeIf { episodes(pageUrl, cookie).isEmpty() }
     }
     /** Igual a [resolveVideos], mas partindo do HTML que o navegador interno já montou (sites que só mostram o player depois do JavaScript). */
     fun resolveVideosFromHtml(html: String, url: String, cookie: String): List<String> = scanVideos(url, cookie, Jsoup.parse(html, url))
