@@ -202,6 +202,8 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         if (!avatarTried) { avatarTried = true; restoreAvatarPhoto() }   // uma vez por abertura do app
         val errs = ErrorLog.drain()   // problemas de busca/leitura desde a última rodada: sobem para a nuvem (tabela app_errors)
         if (errs.isNotEmpty()) { val ok = try { backend.cloudSendErrors(errs) } catch (e: Exception) { false }; if (!ok) ErrorLog.requeue(errs) }
+        val pages = PageMap.drain()
+        if (pages.isNotEmpty()) { val ok = try { backend.cloudSendPages(pages) } catch (e: Exception) { false }; if (!ok) PageMap.requeue(pages) }
         syncMsg = "Sincronizando…"
         syncMsg = try { val r = backend.cloudSync(); dirty = false; r.msg }   // o que falhou é reenviado na próxima rodada (a cada ~2 min ou ao mexer em algo)
         catch (e: java.io.IOException) { "Sem conexão com a nuvem (${e.javaClass.simpleName}): as alterações ficam pendentes e sobem sozinhas quando a conexão voltar." }
@@ -297,7 +299,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             val hasQ = "{q}" in url
             val scheme = url.substringBefore("://"); val host = url.substringAfter("://").substringBefore("/")
             val base = if (hasQ) "$scheme://$host" else url
-            if (lib.sources.any { it.baseUrl == base }) { warn("Essa fonte já existe."); busy = false; return@launch }
+            if (lib.sources.any { Links.key(it.baseUrl) == Links.key(base) }) { warn("Essa fonte já existe."); busy = false; return@launch }
             val auto = lib.settings.autoDetect
             var isAdult = adult || (auto && Nsfw.detect(url, name))
             if (cookie.isNotBlank()) backend.setCookie(base, cookie)
@@ -961,7 +963,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val now = backend.nowMs()
         var added = false
         scope.launch {
-            backend.mutate { l -> if (l.items.any { it.pageUrl == item.pageUrl }) l else { added = true; l.copy(items = l.items + item.copy(categories = cats, updatedMs = now, addedMs = now)) } }
+            backend.mutate { l -> if (l.items.any { Links.key(it.pageUrl) == Links.key(item.pageUrl) }) l else { added = true; l.copy(items = l.items + item.copy(categories = cats, updatedMs = now, addedMs = now)) } }
             if (added) { dirty = true; scheduleSync(); toast = "Adicionado à biblioteca ✓"; checkNew(listOf(item)) }
         }
     }
@@ -1082,6 +1084,6 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     init {
-        scope.launch { var n = 0; while (true) { delay(30_000); n++; if (backend.loggedIn() && (dirty || n % 4 == 0)) doSync() } }
+        scope.launch { var n = 0; while (true) { delay(30_000); n++; if (backend.loggedIn() && (dirty || n % 4 == 0 || ErrorLog.pending() || PageMap.pending())) doSync() } }
     }
 }

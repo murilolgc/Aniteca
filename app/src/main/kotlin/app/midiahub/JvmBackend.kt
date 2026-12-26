@@ -101,7 +101,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     private suspend fun viaBrowser(s: Source, q: String, ck: String): SearchOut? {
         val w = WebSearch.search(s.baseUrl, q, ck) ?: return null
         val d = org.jsoup.Jsoup.parse(w.html, w.url)
-        val hits = io { Engines.profile(w.url)?.let { Engines.cards(it, d) }?.takeIf { it.isNotEmpty() } ?: Net.cards(d) }   // seletores do site, quando conhecidos
+        PageMap.observe(d)
+        val hits = io { if (Engines.isXh(w.url)) Engines.xhList(d, w.url) else Engines.profile(w.url)?.let { Engines.cards(it, d) }?.takeIf { it.isNotEmpty() } ?: Net.cards(d) }   // seletores do site, quando conhecidos
         if (hits.isEmpty()) return null
         return SearchOut(PageResult(hits, Net.nextPage(d, w.url)), Net.templateFrom(w.url, q) ?: s.searchTemplate)
     }
@@ -114,12 +115,20 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         "modelo=${s.searchTemplate}; navegador=${s.browserSearch}; tipo=${s.kind}") { searchInner(s, q) }
     private suspend fun searchInner(s: Source, q: String): SearchOut {
         val ck = cookieFor(s.baseUrl)
-        if (s.browserSearch || Engines.profile(s.baseUrl)?.render == true) viaBrowser(s, q, ck)?.let { return it }   // site de JavaScript: direto pela barra do site
-        val (p, t) = io { Net.smartSearch(s.searchTemplate, s.baseUrl, q, ck) }
-        if (s.browserSearch || p.hits.any { Rel.score(q, it.title) > 0 }) return SearchOut(p, t)
-        return viaBrowser(s, q, ck) ?: SearchOut(p, t)
+        fun relevant(o: SearchOut?) = o != null && o.page.hits.any { Rel.score(q, it.title) > 0 }
+        var failure: Exception? = null
+        val direct = try { io { Net.smartSearch(s.searchTemplate, s.baseUrl, q, ck) }.let { SearchOut(it.first, it.second) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { failure = e; null }
+        val typed = try { viaBrowser(s, q, ck) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        return when {
+            relevant(direct) && relevant(typed) -> SearchOut(PageResult(Engines.mergeHits(direct!!.page.hits, typed!!.page.hits), direct.page.next ?: typed.page.next), direct.template)
+            relevant(typed) -> typed!!
+            direct != null && direct.page.hits.isNotEmpty() -> direct
+            typed != null -> typed
+            else -> direct ?: throw failure!!
+        }
     }
-    override suspend fun resolveVideos(pageUrl: String): List<String> = watch("video", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolveVideos(pageUrl, cookieFor(pageUrl)) } }
+    override suspend fun resolveVideos(pageUrl: String): List<String> = watch("video", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolveVideos(pageUrl, cookieFor(pageUrl), full = true) } }
     override suspend fun videoQualities(pageUrl: String): List<Int> = io { Net.qualities(pageUrl, cookieFor(pageUrl)) }
     override suspend fun issueChapters(pageUrl: String): List<Episode> = io { runCatching { Net.issueEpisodes(pageUrl, cookieFor(pageUrl)) }.getOrDefault(emptyList()) }
     override suspend fun guard(hits: List<Hit>, referer: String): List<Hit> = io { NsfwGuard.analyzeHits(hits, referer) }
@@ -128,7 +137,17 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun countContent(item: Item): Int = io { Net.countContent(item.pageUrl, item.kind, cookieFor(item.pageUrl)) }
     override suspend fun guardImage(url: String, referer: String): Boolean = io { NsfwGuard.imageAdult(url, referer) }
     override suspend fun itemLooksAdult(url: String) = io { Net.itemLooksAdult(url, cookieFor(url)) }
-    override suspend fun episodes(pageUrl: String): List<Episode> = watch("episodios", null, pageUrl, null, { it: List<Episode> -> it.isEmpty() }) { io { Net.episodes(pageUrl, cookieFor(pageUrl)) } }
+    override suspend fun episodes(pageUrl: String): List<Episode> = watch("episodios", null, pageUrl, null, { it: List<Episode> -> it.isEmpty() }) {
+        val ck = cookieFor(pageUrl)
+        var failure: Exception? = null
+        val stat = io { try { Net.episodes(pageUrl, ck) } catch (e: Exception) { failure = e; emptyList() } }
+        val r = WebSearch.render(pageUrl, ck, expand = true)
+        val js = if (r == null) emptyList() else io { runCatching { Net.episodesFromHtml(r.html, r.url.ifBlank { pageUrl }) }.getOrDefault(emptyList()) }
+        if (stat.isEmpty() && js.isEmpty()) failure?.let { throw it }
+        val all = LinkedHashMap<String, Episode>()
+        (js + stat).forEach { all.putIfAbsent(it.url, it) }
+        if (all.size == stat.size) stat else all.values.sortedWith(compareBy({ it.number == null }, { it.number ?: 0.0 }))
+    }
     override suspend fun analyze(base: String) = io { Net.analyze(base, cookieFor(base)) }
     override suspend fun collectPaged(pageUrl: String) = io { Net.collectPaged(pageUrl, cookieFor(pageUrl)) }
     override suspend fun renderedHtml(url: String): String? = WebSearch.render(url, cookieFor(url), expand = true)?.html   // sempre abre "View All / Ver tudo / Carregar mais" antes de ler
@@ -139,14 +158,12 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         .also { if (it.hits.size in 1..16 && it.next == null) ErrorLog.report("pagina_curta", null, url, null, "itens=${it.hits.size}; sem próxima página") }
     override suspend fun discoverCategories(base: String) = io { Net.discoverCategories(base, cookieFor(base)) }
     override suspend fun resolveVideo(pageUrl: String) = io { Net.resolveVideo(pageUrl, cookieFor(pageUrl)) }
-    override suspend fun resolvePages(pageUrl: String): List<String> = watch("paginas", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolvePages(pageUrl, cookieFor(pageUrl)) } }
+    override suspend fun resolvePages(pageUrl: String): List<String> = watch("paginas", null, pageUrl, null, { it: List<String> -> it.isEmpty() }) { io { Net.resolvePages(pageUrl, cookieFor(pageUrl), full = true) } }
     override suspend fun thumbLoads(url: String, referer: String): Boolean = io { Thumbs.loads(url, referer) }
     override suspend fun findCover(item: Item): CoverFound = try { Covers.find(item, dir, cookieFor(item.pageUrl)) } catch (e: Exception) { CoverFound(null, false) }
     override suspend fun chapters(pageUrl: String): List<Episode> {
         val ck = cookieFor(pageUrl)
         val stat = io { runCatching { Net.episodes(pageUrl, ck, loose = true) }.getOrDefault(emptyList()) }
-        val d = io { runCatching { Net.html(pageUrl, ck) }.getOrNull() }
-        if (d != null && !Net.hasExpander(d) && stat.size >= 3) return stat
         // a lista está escondida atrás de "Ver mais"/"Ver tudo" (botão com JavaScript) ou veio curta: abre no navegador interno, clicando nos botões
         val r = WebSearch.render(pageUrl, ck, expand = true) ?: return stat
         val dyn = io { runCatching { Net.episodesFromHtml(r.html, r.url.ifBlank { pageUrl }, loose = true) }.getOrDefault(emptyList()) }
@@ -156,9 +173,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     }
     override suspend fun fullPages(pageUrl: String): List<String> {
         val ck = cookieFor(pageUrl)
-        val stat = io { runCatching { Net.resolvePages(pageUrl, ck) }.getOrDefault(emptyList()) }
-        val d = io { runCatching { Net.html(pageUrl, ck) }.getOrNull() }
-        if (d != null && !Net.hasExpander(d)) return stat
+        val stat = io { runCatching { Net.resolvePages(pageUrl, ck, full = true) }.getOrDefault(emptyList()) }
         val r = WebSearch.render(pageUrl, ck, expand = true) ?: return stat
         val dyn = io { runCatching { Net.pagesFromHtml(r.html, r.url.ifBlank { pageUrl }) }.getOrDefault(emptyList()) }
         return if (dyn.size > stat.size) dyn else stat
@@ -217,7 +232,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
                 if (sn.isNotEmpty()) { sn.forEach { Net.streamRef[it.url] = it.referer }; all = sn.map { it.url }; sn.firstOrNull { it.cookie.isNotBlank() }?.let { ck = it.cookie } }
             }
             if (all.isEmpty()) all = WebSearch.render(item.pageUrl, ck)?.let { w -> io { Net.resolveVideosFromHtml(w.html, w.url.ifBlank { item.pageUrl }, ck) } } ?: emptyList()
-            if (all.isEmpty()) error("Não achei o vídeo nessa página (nem abrindo como o player). Abra o episódio no app e toque em ▶ uma vez; se ele tocar, o download volta a funcionar")
+            if (all.isEmpty()) reportMissing("nao_achou_video_download", item.sourceUrl, item.pageUrl, item.title)
+        if (all.isEmpty()) error("Não achei o vídeo nessa página (nem abrindo como o player). Abra o episódio no app e toque em ▶ uma vez; se ele tocar, o download volta a funcionar")
             return io {
                 val vs = Net.variants(all.filter { !it.contains(".mpd", true) }, item.pageUrl, ck)
                 val v = Net.pickVariant(vs, maxHeight) ?: error("Não achei uma versão do vídeo que o app consiga baixar.")
@@ -321,6 +337,17 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override suspend fun cloudRpc(name: String, args: String) = cloud.rpc(name, args)
     override suspend fun cloudSetAvatar(emoji: String, color: Long) = cloud.setAvatar(emoji, color)
     override suspend fun cloudSendErrors(items: List<ErrorLog.Entry>): Boolean = cloud.sendErrors(items, try { WebSearch.appCtx.packageManager.getPackageInfo(WebSearch.appCtx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" })
+    override suspend fun reportMissing(kind: String, source: String, url: String, title: String) {
+        val detail = io {
+            try {
+                val d = Net.html(url, cookieFor(url))
+                val frames = d.select("iframe[src], iframe[data-src]").map { PageMap.host(it.absUrl("src").ifBlank { it.absUrl("data-src") }) }.filter { it.isNotBlank() }.distinct().take(5)
+                "titulo=${title.take(90)}; pagina=${d.title().take(90)}; iframes=$frames; videos=${d.select("video, source").size}; " + Net.fingerprint(d)
+            } catch (e: Exception) { "titulo=${title.take(90)}; a página não abriu: ${e.javaClass.simpleName}: ${e.message}" }
+        }
+        ErrorLog.report(kind, source, url, null, detail, always = true)
+    }
+    override suspend fun cloudSendPages(items: List<PageMap.Entry>): Boolean = cloud.sendPages(items, try { WebSearch.appCtx.packageManager.getPackageInfo(WebSearch.appCtx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" })
     override suspend fun cloudUploadAvatar(jpeg: ByteArray): String? = cloud.uploadAvatar(jpeg)
     override suspend fun cloudDeleteAvatar() = cloud.deleteAvatar()
     override suspend fun cloudFetchAvatar(uid: String, etag: String?): AvatarFetch? = cloud.fetchAvatar(uid, etag)
@@ -341,7 +368,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
     override fun setGuest(b: Boolean) = secrets.put("guest", if (b) "1" else null)
     override suspend fun cloudSync(): SyncResult {
         val rep = cloud.exchange(_lib.value)
-        mutate { l -> l.merge(rep.remote).let { m -> m.copy(pendingDeletes = m.pendingDeletes - rep.done.toSet()) } }
+        mutate { l -> Links.relink(l, rep.remote).merge(rep.remote).let { m -> m.copy(pendingDeletes = m.pendingDeletes - rep.done.toSet()) } }
         return if (rep.warnings.isEmpty()) SyncResult("Sincronizado ✓", true)
         else SyncResult("Nem tudo foi para a nuvem:\n" + rep.warnings.joinToString("\n"), false)
     }
@@ -367,7 +394,7 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         if (System.currentTimeMillis() - (serMiss[key] ?: 0L) < 30 * 60_000L) return null
         var found: SeriesRef? = io { runCatching { SeriesFinder.find(h.pageUrl, h.title, h.thumb, cookieFor(h.pageUrl)) }.getOrNull() }
         if (found == null) found = runCatching {   // plano B: pesquisa o nome da série na própria fonte
-            val out = kotlinx.coroutines.withTimeoutOrNull(15_000) { search(s, base) }
+            val out = kotlinx.coroutines.withTimeoutOrNull(60_000) { search(s, base) }
             val hit = out?.page?.hits?.firstOrNull { parseEpisodeStrict(it.title) == null && normTitle(it.title) == nb && it.pageUrl != h.pageUrl }
             if (hit != null && io { Net.episodesFromHtml(Net.html(hit.pageUrl, cookieFor(hit.pageUrl)).outerHtml(), hit.pageUrl).size >= 2 })
                 SeriesRef(hit.pageUrl, hit.title, hit.thumb ?: h.thumb) else null

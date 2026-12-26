@@ -222,7 +222,8 @@ private fun tap(wv: WebView, x: Float, y: Float) {
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun WebPage(url: String, cookie: String, modifier: Modifier = Modifier, auto: Boolean = false, onStream: (List<Sniffed>) -> Unit = {}) {
+fun WebPage(url: String, cookie: String, modifier: Modifier = Modifier, auto: Boolean = false,
+    grab: Array<(suspend () -> WebSearch.Result?)?>? = null, onStream: (List<Sniffed>) -> Unit = {}) {
     val holder = remember { arrayOfNulls<WebView>(1) }
     var fsView by remember { mutableStateOf<View?>(null) }
     var fsCb by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
@@ -233,6 +234,13 @@ fun WebPage(url: String, cookie: String, modifier: Modifier = Modifier, auto: Bo
     SetLandscape(fsView != null)
     PlatformBackHandler(fsView != null) { fsCb?.onCustomViewHidden(); fsView = null; fsCb = null }
     DisposableEffect(Unit) { onDispose { holder[0]?.destroy() } }
+    // o app pede a página que está aberta (endereço e HTML já montado) para tentar ler de novo
+    val reader: suspend () -> WebSearch.Result? = {
+        val wv = holder[0]; val at = wv?.url
+        if (wv == null || at == null || !at.startsWith("http")) null
+        else WebSearch.Result(WebSearch.dec(WebSearch.eval(wv, "document.documentElement.outerHTML")), at)
+    }
+    grab?.set(0, reader)
     // vídeo achado: espera um instante para reunir as opções e avisa o app
     LaunchedEffect(auto, url) {
         if (!auto) return@LaunchedEffect

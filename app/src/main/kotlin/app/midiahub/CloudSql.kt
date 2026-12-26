@@ -313,5 +313,27 @@ create policy "app_errors: dono le" on public.app_errors for select to authentic
 create policy "app_errors: dono apaga" on public.app_errors for delete to authenticated using (user_id = auth.uid());
 revoke all on public.app_errors from anon;
 
+-- Envio de diagnósticos (faltava a permissão, por isso nada chegava).
+grant select, insert, delete on public.app_errors to authenticated;
+
+-- Estrutura das páginas lidas pelo app: só entra assinatura nova. Sem texto de conteúdo.
+create table if not exists public.page_structures (
+  id bigint generated always as identity primary key,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  app_version text,
+  host text not null,
+  page_shape text not null,
+  signature text not null unique,
+  structure text not null check (length(structure) <= 8000)
+);
+alter table public.page_structures enable row level security;
+drop policy if exists "page_structures: dono insere" on public.page_structures;
+drop policy if exists "page_structures: dono le" on public.page_structures;
+create policy "page_structures: dono insere" on public.page_structures for insert to authenticated with check (user_id = auth.uid());
+create policy "page_structures: dono le" on public.page_structures for select to authenticated using (user_id = auth.uid());
+revoke all on public.page_structures from anon;
+grant select, insert on public.page_structures to authenticated;
+
 notify pgrst, 'reload schema';
 """

@@ -106,9 +106,31 @@ object Engines {
      * Listas montadas aos poucos (XHamster): só os cartões de cima já têm imagem quando a página chega; os de baixo são só o link.
      * Então lê TODO link /videos/<nome> da página, com o título do atributo/texto ou, se não houver, do próprio endereço.
      */
+    fun isXh(url: String) = Regex("xhamster|xhms|xhopen|xhvid", I).containsMatchIn(hostOf(url))
+
+    /** Junta duas leituras da mesma lista sem repetir; a primeira manda, a segunda completa a miniatura que faltar. */
+    fun mergeHits(a: List<Hit>, b: List<Hit>): List<Hit> {
+        val out = LinkedHashMap<String, Hit>()
+        for (h in a + b) {
+            val k = Links.key(if (isXh(h.pageUrl)) h.pageUrl.substringBefore('?') else h.pageUrl)
+            val old = out[k]
+            if (old == null) out[k] = h
+            else if (old.thumb == null && h.thumb != null) out[k] = Hit(old.title, old.pageUrl, h.thumb, old.adult, old.kind, null, emptyList())
+        }
+        return out.values.toList()
+    }
+
+    /** Só vídeos do próprio site: lives, anúncios e banners (outros endereços) ficam de fora; os já "assistidos" entram. */
+    fun xhList(d: Document, base: String): List<Hit> {
+        val video = Regex("^https?://[^/]+/videos/[^/?#]+/?(?:[?#].*)?$")
+        val byProfile = profile(base)?.let { cards(it, d) }.orEmpty()
+        return mergeHits(mergeHits(scriptCards(d, base), byProfile), videoLinkCards(d, base))
+            .filter { video.matches(it.pageUrl) && isXh(it.pageUrl) }
+    }
+
     fun videoLinkCards(d: Document, base: String): List<Hit> {
         if (!Regex("xhamster|xhms|xhopen|xhvid", I).containsMatchIn(hostOf(base))) return emptyList()
-        val label = Regex("^(?:watched|live|hd|4k|uhd|vr|[0-9:]+|[0-9.,]+\\s*[km]?\\s*views?)$", I)
+        val label = Regex("^(?:(?:watched|live|hd|4k|uhd|vr|[0-9:]+|[0-9.,]+\\s*[km]?\\s*views?)\\s*)+$", I)
         class Acc(var title: String?, var thumb: String?)
         val acc = LinkedHashMap<String, Acc>()
         for (a in d.select("a[href*=/videos/]")) {

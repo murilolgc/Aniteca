@@ -43,9 +43,19 @@ class Cloud(private val secrets: SecretStore) {
         try {
             val rows = items.map { e -> buildJsonObject {
                 put("app_version", appVersion); put("kind", e.kind)
-                e.source?.let { put("source_url", it) }; e.page?.let { put("page_url", it) }; e.query?.let { put("query", it) }; e.detail?.let { put("detail", it) }
+                // todas as linhas com as MESMAS chaves: senão a nuvem recusa o lote inteiro (erro 400)
+                put("source_url", e.source); put("page_url", e.page); put("query", e.query); put("detail", e.detail)
             } }
             val r = authed("POST", "/rest/v1/app_errors", JsonArray(rows).toString(), mapOf("Prefer" to "return=minimal"))
+            r.first in 200..299
+        } catch (e: Exception) { false }
+    }
+
+    // ---------- estrutura das páginas (tabela page_structures): só entra o que a nuvem ainda não tem ----------
+    suspend fun sendPages(items: List<PageMap.Entry>, appVersion: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val rows = items.map { e -> buildJsonObject { put("app_version", appVersion); put("host", e.host); put("page_shape", e.shape); put("signature", e.signature); put("structure", e.structure) } }
+            val r = authed("POST", "/rest/v1/page_structures?on_conflict=signature", JsonArray(rows).toString(), mapOf("Prefer" to "resolution=ignore-duplicates,return=minimal"))
             r.first in 200..299
         } catch (e: Exception) { false }
     }
@@ -201,10 +211,17 @@ class Cloud(private val secrets: SecretStore) {
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
     private inline fun <reified T> fetch(table: String): List<T> {
-        val r = authed("GET", "/rest/v1/$table?select=*")
-        if (isDenied(r)) throw Denied(table)
-        if (r.first != 200) throw CloudException("Baixar $table: ${errText(r)}")
-        return json.decodeFromString(r.second)
+        // a nuvem devolve no máximo 1000 linhas por pedido: lê em páginas até acabar
+        val order = when (table) { "sources" -> "base_url"; "categories" -> "name"; "prefs" -> "key"; else -> "page_url" }
+        val all = ArrayList<T>()
+        while (true) {
+            val r = authed("GET", "/rest/v1/$table?select=*&order=$order&limit=1000&offset=${all.size}")
+            if (isDenied(r)) throw Denied(table)
+            if (r.first != 200) throw CloudException("Baixar $table: ${errText(r)}")
+            val part: List<T> = json.decodeFromString(r.second)
+            all.addAll(part)
+            if (part.size < 1000) return all
+        }
     }
     /** Baixa uma tabela sem derrubar as outras: se falhar, anota o motivo e devolve lista vazia. Só a sessão expirada interrompe tudo. */
     private inline fun <reified T> fetchOrEmpty(table: String, warn: MutableList<String>, denied: MutableSet<String>): List<T> =
@@ -216,6 +233,15 @@ class Cloud(private val secrets: SecretStore) {
     /** Envia linhas. Se a nuvem ainda não tem as colunas novas, reenvia só o básico e avisa. Retorna aviso ou null. */
     private fun upsert(table: String, conflict: String, full: List<JsonObject>, core: List<JsonObject>, denied: MutableSet<String>): String? {
         if (full.isEmpty()) return null
+        if (full.size > 300) {   // em lotes, para o banco não estourar o tempo
+            var warning: String? = null
+            for (i in full.indices step 300) {
+                val to = minOf(i + 300, full.size)
+                upsert(table, conflict, full.subList(i, to), core.subList(i, to), denied)?.let { warning = it }
+                if (table in denied) break
+            }
+            return warning
+        }
         fun post(rows: List<JsonObject>) = authed("POST", "/rest/v1/$table?on_conflict=$conflict", JsonArray(rows).toString(),
             mapOf("Prefer" to "resolution=merge-duplicates,return=minimal"))
         var r = post(full)
@@ -243,7 +269,16 @@ class Cloud(private val secrets: SecretStore) {
         val remote = Remote(fetchOrEmpty("sources", warn, denied), fetchOrEmpty("items", warn, denied),
             fetchOrEmpty("categories", warn, denied), fetchOrEmpty("progress", warn, denied),
             try { fetch<CPref>("prefs") } catch (e: SessionExpired) { throw e } catch (e: Exception) { prefsOk = false; emptyList() })
-        val rItems = remote.items.associateBy { it.page_url }; val rProg = remote.progress.associateBy { it.page_url }
+        // links repetidos na nuvem: grava o que fica e só então apaga as cópias
+        val cl = Links.clean(lib, remote, System.currentTimeMillis())
+        val lib = Links.relink(lib, cl.remote)
+        fun drop(table: String, col: String, urls: List<String>) { for (u in urls) authed("DELETE", "/rest/v1/$table?$col=eq.${enc(u)}", null, mapOf("Prefer" to "return=minimal")) }
+        val keep = cl.keepers.map { buildJsonObject { put("source_base_url", it.source_base_url); put("title", it.title); put("page_url", it.page_url); put("thumb", it.thumb); put("kind", it.kind); put("adult", it.adult)
+            put("category", it.category); put("categories", it.categories); put("updated_ms", it.updated_ms); put("added_ms", it.added_ms); put("author", it.author ?: ""); put("base_count", it.base_count); put("live_count", it.live_count); put("tags", it.tags); put("descr", it.descr); put("fav", it.fav) } }
+        val keepWarn = upsert("items", "user_id,page_url", keep, keep, denied)
+        if (keepWarn == null && "items" !in denied) drop("items", "page_url", cl.dropItems) else keepWarn?.let { warn += it }
+        drop("sources", "base_url", cl.dropSources)
+        val rItems = cl.remote.items.associateBy { it.page_url }; val rProg = remote.progress.associateBy { it.page_url }
         fun add(w: String?) { if (w != null) warn += w }
         add(upsert("sources", "user_id,base_url",
             lib.sources.map { buildJsonObject { put("name", it.name); put("base_url", it.baseUrl); put("search_template", it.searchTemplate); put("kind", it.kindList.joinToString(",") { k -> k.name }); put("adult", it.adult); put("browser_search", it.browserSearch); put("favorite", it.favorite) } },
@@ -269,7 +304,7 @@ class Cloud(private val secrets: SecretStore) {
             upsert("prefs", "user_id,key", listOf(row), listOf(row), linkedSetOf())   // falha aqui não derruba a sincronização
         }
         if (denied.isNotEmpty()) warn.add(0, "Sem permissão no Supabase (tabelas: ${denied.joinToString()}). $FIX_DENIED")
-        Report(remote, done, warn)
+        Report(cl.remote, done, warn)
     }
 
     // ---- apelido, senha e ideias ----

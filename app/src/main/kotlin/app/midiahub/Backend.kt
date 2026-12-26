@@ -112,6 +112,9 @@ interface Backend {
     suspend fun cloudRpc(name: String, args: String): Pair<Int, String>
     suspend fun cloudSetAvatar(emoji: String, color: Long)
     suspend fun cloudSendErrors(items: List<ErrorLog.Entry>): Boolean
+    /** Anota na nuvem um item que não abriu, com o título e o formato da página. */
+    suspend fun reportMissing(kind: String, source: String, url: String, title: String)
+    suspend fun cloudSendPages(items: List<PageMap.Entry>): Boolean
     suspend fun cloudUploadAvatar(jpeg: ByteArray): String?
     suspend fun cloudDeleteAvatar()
     suspend fun cloudFetchAvatar(uid: String, etag: String?): AvatarFetch?

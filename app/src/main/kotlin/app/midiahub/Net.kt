@@ -55,12 +55,13 @@ object Net {
         val d = Jsoup.parse(got.first, got.second.ifBlank { url })
         if (Regex("verifica[cç][aã]o de seguran[cç]a|checking your browser|just a moment|captcha", RegexOption.IGNORE_CASE).containsMatchIn(d.title() + " " + d.body()?.text()?.take(300))) return null
         renderCache[url] = now to d
+        PageMap.observe(d)
         if (renderCache.size > 40) renderCache.entries.removeIf { now - it.value.first > 5 * 60_000L }
         return d
     }
 
     fun html(url: String, cookie: String): Document =
-        http.newCall(req(url, cookie)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
+        http.newCall(req(url, cookie)).execute().use { r -> Jsoup.parse(r.body!!.string(), r.request.url.toString()).also { if (r.isSuccessful) PageMap.observe(it) } }
 
     // ---------- pedidos de download: se o servidor responde 403, o app troca o "disfarce" do pedido e lembra o que funcionou ----------
     /** Erro de HTTP num download (a central de downloads decide quantas vezes vale tentar de novo, conforme o código). */
@@ -186,8 +187,8 @@ object Net {
         }
         val cands = (try { discoverSearchTemplates(base, cookie) } catch (e: Exception) { emptyList() }).filter { it != tpl }.take(10)
         for (t in cands) {
-            val p = (try { page(url(t), cookie) } catch (e: Exception) { null }) ?: continue
-            if (relevant(p)) return finish(url(t), p, cookie) to t
+            val p = (try { page(url(t), cookie, full = false) } catch (e: Exception) { null }) ?: continue   // testando endereços de busca: leitura rápida
+            if (relevant(p)) return finish(url(t), try { page(url(t), cookie) } catch (e: Exception) { p }, cookie) to t
         }
         val fb = firstTry ?: PageResult(emptyList(), null)
         return (if (tpl != null) finish(url(tpl), fb, cookie) else fb) to tpl
@@ -349,30 +350,30 @@ object Net {
         "cartoes: $sigs | scripts_pageURL=$pageUrls | links_videos=${d.select("a[href*=/videos/]").size} | imgs=${d.select("img").size} lazy=${d.select("img[data-src], img[data-lazy-src]").size} | html=${d.outerHtml().length}"
     } catch (e: Exception) { "erro: " + e.javaClass.simpleName }
 
-    fun page(url: String, cookie: String): PageResult {
+    /** Leitores de um documento: primeiro os feitos para o site; o genérico só entra quando eles não acham nada (senão traz menus e recomendados). */
+    private fun siteCards(d: Document, here: String): List<Hit> =
+        if (Engines.isXh(here)) Engines.xhList(d, here)
+        else Engines.profile(here)?.let { Engines.cards(it, d) }.orEmpty().ifEmpty { Engines.scriptCards(d, here) }
+
+    /** [full]: usa todas as camadas (HTML puro e página montada pelo JavaScript) e junta os resultados. */
+    fun page(url: String, cookie: String, full: Boolean = true): PageResult {
         Social.page(url)?.let { return it }   // Reddit, X e TikTok têm leitor próprio
         Engines.page(url)?.let { return it }  // Hitomi e Nozomi (sites montados por JavaScript) têm motor próprio
-        val d = html(url, cookie)
-        val here = d.location().ifBlank { url }
+        var failure: Exception? = null
+        val d = try { html(url, cookie) } catch (e: Exception) { failure = e; null }
+        val here = d?.location()?.ifBlank { url } ?: url
+        val rd = if (full) rendered(here, cookie) else null
+        if (d == null && rd == null) throw failure!!
+        val rh = rd?.location()?.ifBlank { here } ?: here
+        var list = Engines.mergeHits(d?.let { siteCards(it, here) }.orEmpty(), rd?.let { siteCards(it, rh) }.orEmpty())
+        if (list.isEmpty()) list = Engines.mergeHits(d?.let { cards(it) }.orEmpty(), rd?.let { cards(it) }.orEmpty())
+        if (list.size in 1..16 && d != null) ErrorLog.report("pagina_curta_estrutura", null, here, null, "itens=${list.size}; " + fingerprint(d))
+        list.forEach { noteRef(it.thumb, here) }
         val prof = Engines.profile(here)
-        var own = prof?.let { Engines.cards(it, d) }.orEmpty()   // seletores do site, quando conhecidos
-        if (own.isEmpty()) own = Engines.scriptCards(d, here)     // sites que trazem a lista num JSON do script (ex.: XHamster)
-        val byLink = Engines.videoLinkCards(d, here)                // lista montada aos poucos: os cartões de baixo ainda não têm imagem, só o link
-        if (byLink.size > own.size) own = byLink
-        if (own.isNotEmpty()) { own.forEach { noteRef(it.thumb, here) }; return PageResult(own, (prof?.let { Engines.nextByProfile(it, d) } ?: nextPage(d, here)) ?: Engines.guessNext(here, own.size)) }
-        val gen = cards(d)
-        if (gen.size in 1..16) ErrorLog.report("pagina_curta_estrutura", null, here, null, "itens=${gen.size}; " + fingerprint(d))   // para eu ver na nuvem por que a lista veio curta
-        if (gen.size in 1..16 && nextPage(d, here) == null && Engines.guessNext(here, gen.size) == null) rendered(here, cookie)?.let { rd ->   // lista curta e sem "próxima": pode ser rolagem infinita; rola/clica e compara
-            val rh = rd.location().ifBlank { here }; val c = cards(rd)
-            if (c.size > gen.size) { c.forEach { noteRef(it.thumb, rh) }; return PageResult(c, nextPage(rd, rh) ?: Engines.guessNext(rh, c.size)) }
-        }
-        if (gen.isEmpty()) rendered(here, cookie)?.let { rd ->   // nada no HTML puro: tenta com o JavaScript rodado
-            val rh = rd.location().ifBlank { here }
-            val rp = Engines.profile(rh)
-            val c = rp?.let { Engines.cards(it, rd) }?.takeIf { it.isNotEmpty() } ?: cards(rd)
-            if (c.isNotEmpty()) { c.forEach { noteRef(it.thumb, rh) }; return PageResult(c, nextPage(rd, rh) ?: Engines.guessNext(rh, c.size)) }
-        }
-        return PageResult(gen, nextPage(d, here) ?: Engines.guessNext(here, gen.size))
+        val next = d?.let { doc -> prof?.let { Engines.nextByProfile(it, doc) } ?: nextPage(doc, here) }
+            ?: rd?.let { doc -> prof?.let { Engines.nextByProfile(it, doc) } ?: nextPage(doc, rh) }
+            ?: Engines.guessNext(here, list.size)
+        return PageResult(list, next)
     }
     /** Se o site não diz qual é a próxima página, testa endereços comuns (page=2, /page/2/...) e vê qual traz resultados novos. */
     private fun guessNext(url: String, first: List<Hit>, cookie: String): String? {
@@ -681,9 +682,10 @@ object Net {
     }
 
     /** Entra no link do vídeo e acha o arquivo; se o vídeo estiver num player embutido (iframe), entra nele também. */
-    fun resolveVideos(pageUrl: String, cookie: String): List<String> {
+    fun resolveVideos(pageUrl: String, cookie: String, full: Boolean = false): List<String> {
         Social.videos(pageUrl)?.let { return it }
-        val plain = scanVideos(pageUrl, cookie, null)
+        var plain = try { scanVideos(pageUrl, cookie, null) } catch (e: Exception) { if (!full) throw e else emptyList() }
+        if (full) rendered(pageUrl, cookie)?.let { rd -> plain = (plain + try { scanVideos(pageUrl, cookie, rd) } catch (e: Exception) { emptyList() }).distinct() }
         if (plain.isNotEmpty() || playRenderer == null) return plain
         val d = renderedPlay(pageUrl, cookie) ?: return plain   // o player só nasce depois de clicar no botão: o navegador invisível clica (anúncios ficam bloqueados) e devolve a página com os players
         return scanVideos(pageUrl, cookie, d)
@@ -941,20 +943,17 @@ object Net {
     }
 
     /** Páginas do capítulo: só as imagens da área de leitura, sem anúncios, pop-ups, comentários ou miniaturas. */
-    fun resolvePages(pageUrl: String, cookie: String): List<String> {
+    /** Fica com a leitura do navegador quando ela é maior e é a MESMA obra (contém a maior parte das páginas lidas no HTML puro). */
+    private fun best(plain: List<String>, js: List<String>): List<String> =
+        if (js.size > plain.size && (plain.size < 3 || plain.count { it in js } * 10 >= plain.size * 6)) js else plain
+
+    fun resolvePages(pageUrl: String, cookie: String, full: Boolean = false): List<String> {
         val plain = try { resolvePagesPlain(pageUrl, cookie) } catch (e: Exception) { if (renderer == null) throw e else emptyList() }
         if (renderer == null) return plain
-        if (plain.isNotEmpty()) {   // a página diz "Pages 17" mas só mostrou 16 (botões "Load more / View all"): clica e relê
-            val decl = try { Content.declaredPages(html(pageUrl, cookie)) } catch (e: Exception) { 0 }
-            if (decl <= plain.size || plain.size < 3) return plain
-            val rd = rendered(pageUrl, cookie) ?: return plain
-            val more = (readerPages(rd, pageUrl, cookie) ?: pagesFrom(rd, pageUrl)).map { Engines.fullSize(it) }
-            return if (more.size > plain.size) more.also { l -> l.forEach { noteRef(it, pageUrl) } } else plain
-        }
+        if (!full && plain.isNotEmpty()) return plain
         val d = rendered(pageUrl, cookie) ?: return plain
         val r = (readerPages(d, pageUrl, cookie) ?: pagesFrom(d, pageUrl)).map { Engines.fullSize(it) }
-        r.forEach { noteRef(it, pageUrl) }
-        return r
+        return best(plain, r).also { l -> l.forEach { noteRef(it, pageUrl) } }
     }
     private fun resolvePagesPlain(pageUrl: String, cookie: String): List<String> =
         Social.images(pageUrl) ?: Engines.imagesFor(pageUrl) ?: run {
@@ -1049,11 +1048,11 @@ object Net {
         val d = html(pageUrl, cookie)
         val gallery = pagesFrom(d, pageUrl).map { Engines.fullSize(it) }
         var out = if (gallery.size >= 2) gallery else listOfNotNull(bestImage(d, pageUrl) ?: gallery.firstOrNull())
-        if (out.isEmpty() || (gallery.isEmpty() && d.select("a[href]").size < 8 && (d.body()?.text()?.length ?: 0) < 600)) {   // página vazia no HTML puro: tenta com o JavaScript rodado
+        if (renderer != null) {   // todas as camadas: confere também a página com o JavaScript rodado
             rendered(pageUrl, cookie)?.let { rd ->
                 val g2 = pagesFrom(rd, pageUrl).map { Engines.fullSize(it) }
                 val o2 = if (g2.size >= 2) g2 else listOfNotNull(bestImage(rd, pageUrl) ?: g2.firstOrNull())
-                if (o2.isNotEmpty()) out = o2
+                if (o2.size > out.size) out = o2
             }
         }
         out.forEach { noteRef(it, pageUrl) }

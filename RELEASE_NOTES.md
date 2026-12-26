@@ -1,3 +1,17 @@
+Aniteca 0.24.7
+
+- Busca e abertura de itens usam todas as camadas (HTML, página montada no navegador invisível e barra de pesquisa do site). A busca fica mais lenta.
+- Ao tocar em "↩ App" depois de um conteúdo não encontrado, o app tenta de novo na página que você deixou aberta.
+- Vídeo ou conteúdo não encontrado sobe para a nuvem toda vez, para análise.
+
+Aniteca 0.24.6
+
+- Correção: no site de vídeos com lives e anúncios no meio da lista, o app junta todos os leitores, deixa lives e anúncios de fora, mantém os "assistidos" e usa o navegador invisível quando a lista vem curta (também na busca pela barra do site).
+- Novo: um link que já está na sua nuvem é reaproveitado; cópias repetidas da mesma conta são juntadas e apagadas.
+- Novo: a estrutura das páginas lidas (só o formato, sem textos nem busca) sobe para a nuvem quando é novidade, para corrigir falhas.
+- Correção: os diagnósticos não chegavam à nuvem (falta de permissão e formato recusado).
+- Correção: bibliotecas com mais de 1.000 itens agora são lidas inteiras e enviadas em lotes.
+
 Aniteca 0.24.5
 
 - Correção: sites com portão de idade ou botão "Habilitar conteúdo adulto" (quando o +18 está liberado no app): o navegador invisível confirma o botão uma vez e lê o conteúdo.
