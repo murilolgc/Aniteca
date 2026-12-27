@@ -25,7 +25,8 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         "SHOW" -> l.copy(settings = l.settings.copy(showAdult = true))
         else -> l
     }
-    private val _lib = MutableStateFlow(policy(runCatching { json.decodeFromString<Library>(file.readText()) }.getOrDefault(Library()).migrated()))
+    private val stored = runCatching { json.decodeFromString<Library>(file.readText()) }.getOrDefault(Library()).migrated()
+    private val _lib = MutableStateFlow(policy(stored.safe()))
     override val lib: StateFlow<Library> = _lib
     private val mutex = Mutex()
     private val cloud = Cloud(secrets)
@@ -61,8 +62,17 @@ class JvmBackend(private val dir: File, private val secrets: SecretStore) : Back
         val need = synchronized(wLock) { val d = wDirty; wDirty = false; d }
         if (need) try { writeNow() } catch (e: Exception) { synchronized(wLock) { wDirty = true } }
     }
+    // arquivos baixados do que foi bloqueado são apagados do aparelho, e a biblioteca limpa é gravada
+    init {
+        val gone = stored.items.filter { Safety.item(it) }
+        if (stored.safe() !== stored) ioScope.launch { gone.forEach { i -> i.localPath?.let { p -> try { deleteLocal(p) } catch (e: Exception) { } } }; try { writeNow() } catch (e: Exception) { } }
+    }
     override suspend fun mutate(f: (Library) -> Library): Unit = mutex.withLock {
-        _lib.value = withContext(Dispatchers.Default) { f(_lib.value) }   // a conta fica fora da thread da tela
+        val before = _lib.value
+        val raw = withContext(Dispatchers.Default) { f(before) }
+        val next = withContext(Dispatchers.Default) { raw.safe() }
+        if (next !== raw) withContext(Dispatchers.IO) { raw.items.filter { Safety.item(it) }.forEach { i -> i.localPath?.let { p -> try { deleteLocal(p) } catch (e: Exception) { } } } }
+        _lib.value = next   // a conta fica fora da thread da tela
         syncAdBlock(_lib.value)
         scheduleWrite()
     }

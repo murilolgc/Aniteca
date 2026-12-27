@@ -1,4 +1,6 @@
-Aniteca 0.24.8
+Aniteca 0.25.0
+
+- Bloqueio permanente de conteúdo sexual envolvendo menores, inclusive desenhado: sem opção para desligar. Sites e itens bloqueados saem da biblioteca, do histórico, dos downloads e da nuvem.
 
 - Correção: filmes e outros conteúdos de um episódio só, em que a página tem apenas o botão "Assistir", agora abrem: o app entra na página do player.
 

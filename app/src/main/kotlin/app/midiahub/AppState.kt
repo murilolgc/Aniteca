@@ -297,6 +297,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             busy = true
             val url = rawUrl.trim().let { t -> if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "https://" + t }
             val hasQ = "{q}" in url
+            if (Safety.url(url) || Safety.text(name, adult)) { toast = Safety.MESSAGE; busy = false; return@launch }
             val scheme = url.substringBefore("://"); val host = url.substringAfter("://").substringBefore("/")
             val base = if (hasQ) "$scheme://$host" else url
             if (lib.sources.any { Links.key(it.baseUrl) == Links.key(base) }) { warn("Essa fonte já existe."); busy = false; return@launch }
@@ -426,6 +427,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     fun search(q: String, kind: Kind?, only: Set<String> = emptySet(), keep: String? = null) {   // only vazio = todas as fontes (do tipo escolhido)
+        if (Safety.term(q, lib.settings.showAdult)) { toast = Safety.MESSAGE; return }
         startSearch {
             busy = true; results = emptyList(); cursors.clear(); taxHits.clear(); taxOpened.clear(); curQuery = q; pagesLoaded = 0; searchInfo = ""; strictMode = lib.settings.filterByName; resetRows(keep)
             val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.has(kind)) && (only.isEmpty() || it.baseUrl in only) }
@@ -1045,6 +1047,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
 
     /** Pesquisa só por TAG: acha, em cada fonte, a tag com esse nome (as do menu do site e as que o app já viu nos itens) e lista o que tem nela. */
     fun searchTag(q: String, only: Set<String>, kind: Kind? = null, keep: String? = null) {
+        if (Safety.term(q, lib.settings.showAdult)) { toast = Safety.MESSAGE; return }
         startSearch {
             busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); searchInfo = ""; resetRows(keep)
             resultsLabel = "🏷 Tag \"$q\""

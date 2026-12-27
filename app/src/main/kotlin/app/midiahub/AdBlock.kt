@@ -81,6 +81,8 @@ object AdBlock {
 
     /** Navegador interno: devolve uma resposta vazia no lugar do anúncio (ou null = deixa passar). [siteHost] = o site da página, que nunca é bloqueado. */
     fun intercept(req: WebResourceRequest, siteHost: String?): WebResourceResponse? {
+        // bloqueio permanente: vale mesmo com o bloqueador de anúncios desligado
+        if (Safety.url(req.url.toString())) return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(Safety.MESSAGE.toByteArray()))
         if (!enabled) return null
         val host = req.url.host?.lowercase() ?: return null
         val own = siteHost != null && siteHost.isNotBlank() && (host == siteHost || host.endsWith(".$siteHost"))
