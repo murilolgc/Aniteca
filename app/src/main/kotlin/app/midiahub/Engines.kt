@@ -289,7 +289,7 @@ object Engines {
     /** Lê a página; se o site recusar a requisição simples (verificação/JavaScript), o navegador invisível passa o desafio e os cookies ficam para as próximas. */
     private fun mdGet(url: String): Document? {
         val plain = try { get(url, "$MD/").use { r -> if (!r.isSuccessful) null else org.jsoup.Jsoup.parse(r.body?.string().orEmpty(), url) } } catch (e: Exception) { null }
-        if (plain != null && !mdBlocked(plain)) return plain
+        if (plain != null && !mdBlocked(plain) && !Net.humanGate(plain)) return plain
         return Net.rendered(url, "")?.takeIf { !mdBlocked(it) }
     }
     private fun mdIsList(url: String): Boolean { if (hostOf(url) != "mangadash.net") return false; val path = url.substringAfter("mangadash.net").substringBefore('?').trimEnd('/'); return path == "" || path == "/mangas" }

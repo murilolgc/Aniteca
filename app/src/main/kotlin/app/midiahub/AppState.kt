@@ -23,6 +23,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     /** Amizades: pedidos, amigos e o que eles estão vendo/lendo. */
     val fr = FriendsState(backend, scope)
     var alert by mutableStateOf<String?>(null)
+    /** Página que pede "não sou robô": aparece na tela para a pessoa tocar no botão. */
+    var humanCheck by mutableStateOf<String?>(null)
+    init { Net.onHumanCheck = { url -> if (humanCheck == null) humanCheck = url } }
     var busy by mutableStateOf(false)
     var results by mutableStateOf<List<Pair<Source, Hit>>>(emptyList())
     val downloading: Set<String> get() = DownloadCenter.running           // downloads em andamento (rodam em segundo plano, num serviço)

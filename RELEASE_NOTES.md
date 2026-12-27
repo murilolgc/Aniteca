@@ -1,3 +1,7 @@
+Aniteca 0.25.1
+
+- Sites com o botão "não sou robô" (como o MangaDash): o app abre a página para você tocar uma vez e reaproveita a liberação.
+
 Aniteca 0.25.0
 
 - Bloqueio permanente de conteúdo sexual envolvendo menores, inclusive desenhado: sem opção para desligar. Sites e itens bloqueados saem da biblioteca, do histórico, dos downloads e da nuvem.

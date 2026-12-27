@@ -132,6 +132,17 @@ import kotlinx.coroutines.launch
             st.picker?.let { cb -> CategoryPicker(st, lib, cb) }
             st.qualityReq?.let { r -> QualityDialog(st, r) }
             st.editing?.let { it2 -> key(it2.pageUrl) { EditItemDialog(st, it2) { st.editing = null } } }
+            st.humanCheck?.let { url ->
+                androidx.compose.ui.window.Dialog({ st.humanCheck = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+                    Surface(Modifier.fillMaxSize()) { Column {
+                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Toque em \"não sou robô\" e, quando o conteúdo aparecer, em Pronto.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton({ Net.clearRendered(); st.humanCheck = null; st.toast = "Agora busque ou abra de novo." }) { Text("✓ Pronto") }
+                        }
+                        WebPage(url, st.backend.cookieHeader(url), Modifier.fillMaxWidth().weight(1f))
+                    } }
+                }
+            }
             st.toast?.let { t -> Box(Modifier.fillMaxSize().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
                 Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.inverseSurface, tonalElevation = 6.dp) {
                     Text(t, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.bodyMedium) } } }

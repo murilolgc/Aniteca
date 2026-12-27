@@ -58,6 +58,7 @@ object Net {
         val d = Jsoup.parse(got.first, got.second.ifBlank { url })
         if (Regex("verifica[cç][aã]o de seguran[cç]a|checking your browser|just a moment|captcha", RegexOption.IGNORE_CASE).containsMatchIn(d.title() + " " + d.body()?.text()?.take(300))) return null
         if (Safety.page(d)) return null
+        if (humanGate(d)) { onHumanCheck?.invoke(url); return null }   // não guarda a página de verificação
         renderCache[url] = now to d
         PageMap.observe(d)
         if (renderCache.size > 40) renderCache.entries.removeIf { now - it.value.first > 5 * 60_000L }
@@ -66,7 +67,16 @@ object Net {
 
     private fun rawHtml(url: String, cookie: String): Document =
         http.newCall(req(url, cookie)).execute().use { r -> Jsoup.parse(r.body!!.string(), r.request.url.toString()).also { if (r.isSuccessful) PageMap.observe(it) } }
-    fun html(url: String, cookie: String): Document = rawHtml(url, cookie).also { if (Safety.page(it)) throw java.io.IOException(Safety.MESSAGE) }
+    // ---------- verificação "não sou robô": quem toca no botão é a pessoa; o app só mostra a página e depois reaproveita a liberação ----------
+    @Volatile var onHumanCheck: ((String) -> Unit)? = null
+    private val humanRx = Regex("n[aã]o sou (um )?rob[oô]|i'?m not a robot|verify (that )?you are (a )?human|confirme que voc[eê] [eé] (um )?humano", RegexOption.IGNORE_CASE)
+    /** Página que mostra só o botão de verificação (pouco ou nenhum conteúdo). */
+    fun humanGate(d: Document): Boolean =
+        d.select("img").size < 5 && humanRx.containsMatchIn(d.body()?.text().orEmpty() + " " + d.select("input[value]").joinToString(" ") { it.attr("value") })
+    private fun askHuman(d: Document, url: String) { if (humanGate(d)) onHumanCheck?.invoke(url) }
+    fun clearRendered() = renderCache.clear()
+
+    fun html(url: String, cookie: String): Document = rawHtml(url, cookie).also { askHuman(it, url); if (Safety.page(it)) throw java.io.IOException(Safety.MESSAGE) }
 
     // ---------- pedidos de download: se o servidor responde 403, o app troca o "disfarce" do pedido e lembra o que funcionou ----------
     /** Erro de HTTP num download (a central de downloads decide quantas vezes vale tentar de novo, conforme o código). */
@@ -560,7 +570,7 @@ object Net {
         }.build()
     }
 
-    private fun htmlRef(url: String, cookie: String, referer: String): Document = rawHtmlRef(url, cookie, referer).also { if (Safety.page(it)) throw java.io.IOException(Safety.MESSAGE) }
+    private fun htmlRef(url: String, cookie: String, referer: String): Document = rawHtmlRef(url, cookie, referer).also { askHuman(it, url); if (Safety.page(it)) throw java.io.IOException(Safety.MESSAGE) }
     private fun rawHtmlRef(url: String, cookie: String, referer: String): Document =
         http.newCall(req(url, cookie, referer)).execute().use { Jsoup.parse(it.body!!.string(), it.request.url.toString()) }
 
