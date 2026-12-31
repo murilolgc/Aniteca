@@ -23,9 +23,6 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     /** Amizades: pedidos, amigos e o que eles estão vendo/lendo. */
     val fr = FriendsState(backend, scope)
     var alert by mutableStateOf<String?>(null)
-    /** Página que pede "não sou robô": aparece na tela para a pessoa tocar no botão. */
-    var humanCheck by mutableStateOf<String?>(null)
-    init { Net.onHumanCheck = { url -> if (humanCheck == null) humanCheck = url } }
     var busy by mutableStateOf(false)
     var results by mutableStateOf<List<Pair<Source, Hit>>>(emptyList())
     val downloading: Set<String> get() = DownloadCenter.running           // downloads em andamento (rodam em segundo plano, num serviço)
@@ -199,14 +196,18 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
 
     fun mutate(sync: Boolean = true, f: (Library) -> Library) { scope.launch { backend.mutate(f); if (sync) { dirty = true; scheduleSync() } } }
     private fun scheduleSync() { if (!backend.loggedIn()) return; syncJob?.cancel(); syncJob = scope.launch { delay(2500); doSync() } }
+    /** Relato manual de erro de um item aberto: monta o modelo da página e envia para a nuvem. Devolve null se deu certo, ou o motivo. */
+    suspend fun sendReport(book: Item, note: String): String? {
+        if (!backend.loggedIn()) return "Entre na conta para enviar o relato."
+        val src = lib.sources.firstOrNull { it.baseUrl == book.sourceUrl }
+        val info = if (src == null) "fonte nao encontrada" else "tipo=${src.kind}; tipos=${src.kindList}; modelo=${src.searchTemplate}; navegador=${src.browserSearch}; +18=${src.adult}"
+        val model = try { backend.reportModel(book.pageUrl, book.kind, info) } catch (e: Exception) { "{\"erro\":\"" + e.javaClass.simpleName + "\"}" }
+        return backend.cloudSendReport(book.kind.name, book.pageUrl, book.sourceUrl, note, model)
+    }
     private var avatarTried = false
     private suspend fun doSync() {
         if (!backend.loggedIn()) return
         if (!avatarTried) { avatarTried = true; restoreAvatarPhoto() }   // uma vez por abertura do app
-        val errs = ErrorLog.drain()   // problemas de busca/leitura desde a última rodada: sobem para a nuvem (tabela app_errors)
-        if (errs.isNotEmpty()) { val ok = try { backend.cloudSendErrors(errs) } catch (e: Exception) { false }; if (!ok) ErrorLog.requeue(errs) }
-        val pages = PageMap.drain()
-        if (pages.isNotEmpty()) { val ok = try { backend.cloudSendPages(pages) } catch (e: Exception) { false }; if (!ok) PageMap.requeue(pages) }
         syncMsg = "Sincronizando…"
         syncMsg = try { val r = backend.cloudSync(); dirty = false; r.msg }   // o que falhou é reenviado na próxima rodada (a cada ~2 min ou ao mexer em algo)
         catch (e: java.io.IOException) { "Sem conexão com a nuvem (${e.javaClass.simpleName}): as alterações ficam pendentes e sobem sozinhas quando a conexão voltar." }
@@ -300,10 +301,9 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
             busy = true
             val url = rawUrl.trim().let { t -> if (t.startsWith("http://", true) || t.startsWith("https://", true)) t else "https://" + t }
             val hasQ = "{q}" in url
-            if (Safety.url(url) || Safety.text(name, adult)) { toast = Safety.MESSAGE; busy = false; return@launch }
             val scheme = url.substringBefore("://"); val host = url.substringAfter("://").substringBefore("/")
             val base = if (hasQ) "$scheme://$host" else url
-            if (lib.sources.any { Links.key(it.baseUrl) == Links.key(base) }) { warn("Essa fonte já existe."); busy = false; return@launch }
+            if (lib.sources.any { it.baseUrl == base }) { warn("Essa fonte já existe."); busy = false; return@launch }
             val auto = lib.settings.autoDetect
             var isAdult = adult || (auto && Nsfw.detect(url, name))
             if (cookie.isNotBlank()) backend.setCookie(base, cookie)
@@ -430,7 +430,6 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     fun search(q: String, kind: Kind?, only: Set<String> = emptySet(), keep: String? = null) {   // only vazio = todas as fontes (do tipo escolhido)
-        if (Safety.term(q, lib.settings.showAdult)) { toast = Safety.MESSAGE; return }
         startSearch {
             busy = true; results = emptyList(); cursors.clear(); taxHits.clear(); taxOpened.clear(); curQuery = q; pagesLoaded = 0; searchInfo = ""; strictMode = lib.settings.filterByName; resetRows(keep)
             val pool = lib.sources.filter { (lib.settings.showAdult || !it.adult) && (kind == null || it.has(kind)) && (only.isEmpty() || it.baseUrl in only) }
@@ -968,7 +967,7 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
         val now = backend.nowMs()
         var added = false
         scope.launch {
-            backend.mutate { l -> if (l.items.any { Links.key(it.pageUrl) == Links.key(item.pageUrl) }) l else { added = true; l.copy(items = l.items + item.copy(categories = cats, updatedMs = now, addedMs = now)) } }
+            backend.mutate { l -> if (l.items.any { it.pageUrl == item.pageUrl }) l else { added = true; l.copy(items = l.items + item.copy(categories = cats, updatedMs = now, addedMs = now)) } }
             if (added) { dirty = true; scheduleSync(); toast = "Adicionado à biblioteca ✓"; checkNew(listOf(item)) }
         }
     }
@@ -1050,7 +1049,6 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
 
     /** Pesquisa só por TAG: acha, em cada fonte, a tag com esse nome (as do menu do site e as que o app já viu nos itens) e lista o que tem nela. */
     fun searchTag(q: String, only: Set<String>, kind: Kind? = null, keep: String? = null) {
-        if (Safety.term(q, lib.settings.showAdult)) { toast = Safety.MESSAGE; return }
         startSearch {
             busy = true; results = emptyList(); cursors.clear(); curQuery = null; pagesLoaded = 0; strictMode = false; catMatches = emptyList(); searchInfo = ""; resetRows(keep)
             resultsLabel = "🏷 Tag \"$q\""
@@ -1090,6 +1088,6 @@ class AppState(val backend: Backend, private val scope: CoroutineScope) {
     }
 
     init {
-        scope.launch { var n = 0; while (true) { delay(30_000); n++; if (backend.loggedIn() && (dirty || n % 4 == 0 || ErrorLog.pending() || PageMap.pending())) doSync() } }
+        scope.launch { var n = 0; while (true) { delay(30_000); n++; if (backend.loggedIn() && (dirty || n % 4 == 0)) doSync() } }
     }
 }

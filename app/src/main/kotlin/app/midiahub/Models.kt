@@ -155,7 +155,7 @@ fun Kind.noImage(): Kind = if (this == Kind.IMAGE && !Gate.images) Kind.COMIC el
 val Source.kindList: List<Kind> get() = (listOf(kind) + extraKinds).map { it.noImage() }.distinct()
 fun Source.has(k: Kind): Boolean = k in kindList
 /** O resultado [h] da fonte [s] vale para a aba do tipo [k]? Fonte de um tipo só: sim. Fonte de vários: só se o resultado é desse tipo ou se não dá para saber. */
-fun hitFits(s: Source, h: Hit, k: Kind): Boolean = !Safety.hit(h, s.adult) && s.has(k) && (s.kindList.size < 2 || h.kind == null || h.kind.noImage() == k)
+fun hitFits(s: Source, h: Hit, k: Kind): Boolean = s.has(k) && (s.kindList.size < 2 || h.kind == null || h.kind.noImage() == k)
 
 /** Tira do app o que é de Imagens: itens (e downloads), categorias, o que foi visto; as fontes de imagem viram fonte de quadrinho. */
 fun Library.purgeImages(): Library {

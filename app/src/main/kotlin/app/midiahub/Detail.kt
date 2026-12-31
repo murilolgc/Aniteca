@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -77,8 +78,36 @@ fun epLabel(e: Episode, word: String = "Episódio"): String? {
 }
 
 /** Botões de favoritar e biblioteca, comuns à série e ao quadrinho. */
+/** Diálogo do botão "Reportar erro": nota opcional + envio do modelo da página para a nuvem. */
+@Composable fun ReportDialog(st: AppState, book: Item, onClose: () -> Unit) {
+    var note by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose() },
+        title = { Text("Reportar erro") },
+        text = {
+            Column {
+                Text("Vai enviar para a sua nuvem o endereço desta página, o tipo e o modelo dela: contagens, moldes de cartão, marcas de script e o que o app conseguiu ler (quantos episódios, páginas ou vídeos). Não vai texto de conteúdo.", style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(note, { note = it.take(2000) }, Modifier.fillMaxWidth(), label = { Text("O que está errado? (opcional)") }, minLines = 2, maxLines = 4, enabled = !busy && result == null)
+                if (busy) { Spacer(Modifier.height(8.dp)); Text("Lendo a página e enviando… pode levar até 1 minuto.", style = MaterialTheme.typography.labelMedium) }
+                result?.let { Spacer(Modifier.height(8.dp)); Text(it, style = MaterialTheme.typography.labelLarge) }
+            }
+        },
+        confirmButton = {
+            if (result == null) TextButton({ busy = true; scope.launch { val err = st.sendReport(book, note); busy = false; result = if (err == null) "Relato enviado ✓" else "Não consegui enviar: $err" } }, enabled = !busy) { Text("Enviar") }
+            else TextButton(onClose) { Text("Fechar") }
+        },
+        dismissButton = { if (result == null) TextButton(onClose, enabled = !busy) { Text("Cancelar") } })
+}
+
 @Composable fun FavLibTiles(st: AppState, lib: Library, book: Item) {
     val libItem = lib.items.firstOrNull { it.pageUrl == book.pageUrl }
+    var reporting by remember { mutableStateOf(false) }
+    if (reporting) ReportDialog(st, libItem ?: book) { reporting = false }
+    ActionTile("⚠", "Reportar erro") { reporting = true }
     val fav = libItem?.fav == true
     ActionTile(if (fav) "❤" else "🤍", if (fav) "Favoritado" else "Favoritar") { st.toggleFav(libItem ?: book) }
     ActionTile(if (libItem != null) "✓" else "＋", if (libItem != null) "Na biblioteca" else "Biblioteca") {

@@ -291,49 +291,27 @@ create policy "avatars: dono troca" on storage.objects for update to authenticat
 create policy "avatars: dono apaga" on storage.objects for delete to authenticated
   using (bucket_id = 'avatars' and (storage.foldername(name))[1] = auth.uid()::text);
 
--- Erros e anomalias do app (busca sem resultado, página sem capítulos...): cada pessoa só enxerga os próprios.
-create table if not exists public.app_errors (
+-- Relatos manuais de erro (botão "Reportar erro"): cada pessoa só enxerga os próprios.
+create table if not exists public.app_reports (
   id bigint generated always as identity primary key,
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
   created_at timestamptz not null default now(),
   app_version text,
-  kind text not null,
-  source_url text,
+  item_kind text,
   page_url text,
-  query text,
-  detail text
+  source_url text,
+  note text check (note is null or char_length(note) <= 2000),
+  model jsonb check (model is null or octet_length(model::text) <= 60000)
 );
-create index if not exists app_errors_user_time on public.app_errors (user_id, created_at desc);
-alter table public.app_errors enable row level security;
-drop policy if exists "app_errors: dono insere" on public.app_errors;
-drop policy if exists "app_errors: dono le" on public.app_errors;
-drop policy if exists "app_errors: dono apaga" on public.app_errors;
-create policy "app_errors: dono insere" on public.app_errors for insert to authenticated with check (user_id = auth.uid());
-create policy "app_errors: dono le" on public.app_errors for select to authenticated using (user_id = auth.uid());
-create policy "app_errors: dono apaga" on public.app_errors for delete to authenticated using (user_id = auth.uid());
-revoke all on public.app_errors from anon;
-
--- Envio de diagnósticos (faltava a permissão, por isso nada chegava).
-grant select, insert, delete on public.app_errors to authenticated;
-
--- Estrutura das páginas lidas pelo app: só entra assinatura nova. Sem texto de conteúdo.
-create table if not exists public.page_structures (
-  id bigint generated always as identity primary key,
-  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  created_at timestamptz not null default now(),
-  app_version text,
-  host text not null,
-  page_shape text not null,
-  signature text not null unique,
-  structure text not null check (length(structure) <= 8000)
-);
-alter table public.page_structures enable row level security;
-drop policy if exists "page_structures: dono insere" on public.page_structures;
-drop policy if exists "page_structures: dono le" on public.page_structures;
-create policy "page_structures: dono insere" on public.page_structures for insert to authenticated with check (user_id = auth.uid());
-create policy "page_structures: dono le" on public.page_structures for select to authenticated using (user_id = auth.uid());
-revoke all on public.page_structures from anon;
-grant select, insert on public.page_structures to authenticated;
+create index if not exists app_reports_user_time on public.app_reports (user_id, created_at desc);
+alter table public.app_reports enable row level security;
+drop policy if exists "app_reports: dono insere" on public.app_reports;
+drop policy if exists "app_reports: dono le" on public.app_reports;
+drop policy if exists "app_reports: dono apaga" on public.app_reports;
+create policy "app_reports: dono insere" on public.app_reports for insert to authenticated with check (user_id = auth.uid());
+create policy "app_reports: dono le" on public.app_reports for select to authenticated using (user_id = auth.uid());
+create policy "app_reports: dono apaga" on public.app_reports for delete to authenticated using (user_id = auth.uid());
+revoke all on public.app_reports from anon;
 
 notify pgrst, 'reload schema';
 """

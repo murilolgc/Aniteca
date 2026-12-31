@@ -111,10 +111,8 @@ interface Backend {
     /** Chama uma função de amizades no banco da nuvem. */
     suspend fun cloudRpc(name: String, args: String): Pair<Int, String>
     suspend fun cloudSetAvatar(emoji: String, color: Long)
-    suspend fun cloudSendErrors(items: List<ErrorLog.Entry>): Boolean
-    /** Anota na nuvem um item que não abriu, com o título e o formato da página. */
-    suspend fun reportMissing(kind: String, source: String, url: String, title: String)
-    suspend fun cloudSendPages(items: List<PageMap.Entry>): Boolean
+    suspend fun reportModel(pageUrl: String, kind: Kind, srcInfo: String): String
+    suspend fun cloudSendReport(itemKind: String, pageUrl: String, sourceUrl: String, note: String, modelJson: String): String?
     suspend fun cloudUploadAvatar(jpeg: ByteArray): String?
     suspend fun cloudDeleteAvatar()
     suspend fun cloudFetchAvatar(uid: String, etag: String?): AvatarFetch?

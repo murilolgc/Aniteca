@@ -1,26 +1,11 @@
-Aniteca 0.25.1
+Aniteca 0.25.3
 
-- Sites com o botão "não sou robô" (como o MangaDash): o app abre a página para você tocar uma vez e reaproveita a liberação.
+- Novo: botão "Reportar erro" nos itens abertos (anime, mangá e imagem). Você escreve o que está errado (opcional) e o app envia para a sua nuvem o endereço da página e o modelo dela: contagens, moldes de cartão, marcas de script, botões de "ver mais"/player e o que o app conseguiu ler (episódios, páginas, vídeos). Não vai texto de conteúdo, e só envia quando você aperta.
+- Nuvem: o supabase_completo.sql passa a criar também a tabela de relatos (app_reports).
 
-Aniteca 0.25.0
+Aniteca 0.25.2
 
-- Bloqueio permanente de conteúdo sexual envolvendo menores, inclusive desenhado: sem opção para desligar. Sites e itens bloqueados saem da biblioteca, do histórico, dos downloads e da nuvem.
-
-- Correção: filmes e outros conteúdos de um episódio só, em que a página tem apenas o botão "Assistir", agora abrem: o app entra na página do player.
-
-Aniteca 0.24.7
-
-- Busca e abertura de itens usam todas as camadas (HTML, página montada no navegador invisível e barra de pesquisa do site). A busca fica mais lenta.
-- Ao tocar em "↩ App" depois de um conteúdo não encontrado, o app tenta de novo na página que você deixou aberta.
-- Vídeo ou conteúdo não encontrado sobe para a nuvem toda vez, para análise.
-
-Aniteca 0.24.6
-
-- Correção: no site de vídeos com lives e anúncios no meio da lista, o app junta todos os leitores, deixa lives e anúncios de fora, mantém os "assistidos" e usa o navegador invisível quando a lista vem curta (também na busca pela barra do site).
-- Novo: um link que já está na sua nuvem é reaproveitado; cópias repetidas da mesma conta são juntadas e apagadas.
-- Novo: a estrutura das páginas lidas (só o formato, sem textos nem busca) sobe para a nuvem quando é novidade, para corrigir falhas.
-- Correção: os diagnósticos não chegavam à nuvem (falta de permissão e formato recusado).
-- Correção: bibliotecas com mais de 1.000 itens agora são lidas inteiras e enviadas em lotes.
+- Removido: o registro de erros e a leitura da estrutura das páginas para a nuvem. O app não anota nem envia mais erros, endereços de páginas ou a estrutura de páginas para a sua nuvem (a leitura de páginas dos quadrinhos continua igual).
 
 Aniteca 0.24.5
 
@@ -39,11 +24,6 @@ Aniteca 0.24.3
 - Correção: listas montadas aos poucos (só os cartões de cima já têm imagem) agora trazem todos os itens: o app lê todo link de vídeo da página, com título do atributo ou do próprio endereço. Antes só entravam os cartões que já tinham imagem (por isso 5 ou 12 itens).
 - Correção: cartões marcados como "assistido", "ao vivo" ou "carregando" não são mais tratados como moldes diferentes.
 - Novo: sites que só criam o player depois de clicar em "STREAM A/B", "Servidor 2" etc.: o app clica um por vez em segundo plano (anúncios e janelas extras ficam bloqueados; se o 1º clique só abre anúncio, clica de novo), junta os players achados e toca o primeiro que funcionar.
-- Melhoria: falhas ao achar vídeo sobem para a nuvem para análise.
-
-Aniteca 0.24.2
-
-- Melhoria: quando uma lista de resultados vem curta, o app manda para a nuvem a estrutura da página (moldes de cartão que se repetem, scripts, imagens; nenhum texto de conteúdo) para a causa poder ser analisada.
 
 Aniteca 0.24.1
 
@@ -51,14 +31,12 @@ Aniteca 0.24.1
 - Correção: listas curtas e sem "próxima página" (rolagem infinita) são relidas com o navegador invisível; um site de vídeos adulto passa a ler a lista do JSON do script e a mudar de página.
 - Correção: na página de um filme ou episódio só vale o player DA página; carrosséis, destaques e semelhantes não entram mais (antes podia tocar outro título).
 - Melhoria: busca do MangaDash reaproveita os cookies do navegador do app, usa o navegador invisível se o site recusar a requisição simples, e aceita títulos parecidos (metade das palavras).
-- Melhoria: problemas de listas curtas e do MangaDash sobem para a nuvem com detalhes para análise.
 
 Aniteca 0.24.0
 
 - Novo: catálogo com 2.081 sites lido dos repositórios do Aniyomi (animes) e do Mihon/keiyoushi (mangás), com tipo, +18 e o TEMA de cada site (Madara, MangaThemesia, galerias de miniaturas etc.).
 - Novo: a busca de cada tema segue o que as extensões usam: Madara (?s=&post_type=wp-manga), MangaThemesia (/manga/?title=), galerias (/search/?q=) e outros 8 temas; os resultados usam os seletores do tema.
 - Novo: sites Madara carregam a lista de capítulos por AJAX; o app agora pede a lista ao servidor como a extensão faz (antes aparecia sem capítulos). Sites MangaThemesia têm as páginas lidas do script do leitor.
-- Novo: erros e anomalias (busca sem resultado, página sem capítulos, falha de rede) sobem para a sua nuvem (tabela app_errors, só você lê) para a causa poder ser analisada. Sem senha, sem cookie, sem conteúdo.
 
 Aniteca 0.23.0
 

@@ -27,8 +27,6 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -132,17 +130,6 @@ import kotlinx.coroutines.launch
             st.picker?.let { cb -> CategoryPicker(st, lib, cb) }
             st.qualityReq?.let { r -> QualityDialog(st, r) }
             st.editing?.let { it2 -> key(it2.pageUrl) { EditItemDialog(st, it2) { st.editing = null } } }
-            st.humanCheck?.let { url ->
-                androidx.compose.ui.window.Dialog({ st.humanCheck = null }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-                    Surface(Modifier.fillMaxSize()) { Column {
-                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Toque em \"não sou robô\" e, quando o conteúdo aparecer, em Pronto.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            TextButton({ Net.clearRendered(); st.humanCheck = null; st.toast = "Agora busque ou abra de novo." }) { Text("✓ Pronto") }
-                        }
-                        WebPage(url, st.backend.cookieHeader(url), Modifier.fillMaxWidth().weight(1f))
-                    } }
-                }
-            }
             st.toast?.let { t -> Box(Modifier.fillMaxSize().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
                 Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.inverseSurface, tonalElevation = 6.dp) {
                     Text(t, Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.bodyMedium) } } }
@@ -714,8 +701,6 @@ private fun DrawScope.drawPhoneIcon() {
             }
         }
     }
-    val scope = rememberCoroutineScope()
-    val webGrab = remember { arrayOfNulls<suspend () -> WebSearch.Result?>(1) }
     LaunchedEffect(item.pageUrl) {
         saved = backend.lib.value.progress.firstOrNull { it.pageUrl == item.pageUrl }
         try {
@@ -781,7 +766,6 @@ private fun DrawScope.drawPhoneIcon() {
                         if (col != null && col.hits.count { it.thumb != null } >= 4 && col.hits.map { it.title }.distinct().size >= 4) { st.openCollection(item, col); onBack(); return@LaunchedEffect }
                     }
                     if (!ok) {   // nada achado: página no modo assistido (fecha pop-up, clica no player, procura o vídeo)
-                        backend.reportMissing(if (item.kind == Kind.VIDEO) "nao_achou_video" else "nao_achou_conteudo", item.sourceUrl, url, item.title)
                         cands = emptyList(); pages = emptyList(); eps = emptyList()
                         if (item.kind != Kind.VIDEO) err = "Não achei o conteúdo. Abrindo a página no modo compatível."
                         useWeb = true
@@ -813,42 +797,12 @@ private fun DrawScope.drawPhoneIcon() {
                     val shownDur = if (dur > 0) dur else saved?.durationMs ?: 0L
                     if (cands.isNotEmpty() && shownDur > 0) Text("⏱ Duração ${fmtTime(shownDur)}", style = MaterialTheme.typography.labelSmall)
                 }
-                if (item.localPath == null) TextButton({
-                    if (!useWeb) useWeb = true
-                    else if (cands.isNotEmpty() || pages.isNotEmpty() || eps.isNotEmpty()) useWeb = false
-                    else scope.launch {   // nada tinha sido achado: tenta de novo na página que você deixou aberta
-                        loading = true; err = null
-                        val open = webGrab[0]?.invoke()
-                        val at = open?.url ?: item.pageUrl
-                        try {
-                            if (item.kind == Kind.VIDEO) {
-                                var v = if (open == null) emptyList() else withContext(Dispatchers.IO) { Net.resolveVideosFromHtml(open.html, at, backend.cookieHeader(at)) }
-                                if (v.isEmpty()) v = backend.resolveVideos(at)
-                                if (v.isNotEmpty()) { Net.streamRef[v.first()]?.let { playRef = it }; idx = 0; cands = v }
-                            } else {
-                                var pg = if (open == null) emptyList() else withContext(Dispatchers.IO) { Net.pagesFromHtml(open.html, at) }
-                                if (pg.size < 3) { val more = backend.fullPages(at); if (more.size > pg.size) pg = more }
-                                if (pg.size >= 3) pages = pg
-                                else {
-                                    var list = if (open == null) emptyList() else withContext(Dispatchers.IO) { Net.episodesFromHtml(open.html, at) }
-                                    if (list.size < 2) list = backend.chapters(at)
-                                    if (list.size >= 2) eps = list
-                                }
-                            }
-                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { err = "Erro: ${e.message}" }
-                        loading = false
-                        if (cands.isNotEmpty() || pages.isNotEmpty() || eps.isNotEmpty()) useWeb = false
-                        else {
-                            if (err == null) err = "Ainda não achei o conteúdo nessa página."
-                            backend.reportMissing(if (item.kind == Kind.VIDEO) "nao_achou_video" else "nao_achou_conteudo", item.sourceUrl, at, item.title)
-                        }
-                    }
-                }) { Text(if (useWeb) "↩ App" else "🌐 Página") }
+                if (item.localPath == null) TextButton({ useWeb = !useWeb }) { Text(if (useWeb) "↩ App" else "🌐 Página") }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             err?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
         }
-        if (useWeb) WebPage(item.pageUrl, backend.cookieHeader(item.pageUrl), Modifier.fillMaxWidth().weight(1f), item.kind == Kind.VIDEO, grab = webGrab) { list ->
+        if (useWeb) WebPage(item.pageUrl, backend.cookieHeader(item.pageUrl), Modifier.fillMaxWidth().weight(1f), item.kind == Kind.VIDEO) { list ->
             if (list.isNotEmpty()) {   // o app achou o vídeo na página: toca no player do app (com tela cheia)
                 cands = list.map { it.url }; playRef = list.first().referer; playCookie = list.first().cookie.ifBlank { null }
                 idx = 0; err = null; useWeb = false
@@ -869,7 +823,7 @@ private fun DrawScope.drawPhoneIcon() {
                         { pos, d -> if (d > 0) dur = d; lastPos = pos; st.saveProgress(item.pageUrl, pos, 0, d, 0, parent?.pageUrl ?: "", label) },
                         Modifier.fillMaxSize(), playRef ?: item.pageUrl, playCookie ?: backend.cookieHeader(item.pageUrl),
                         title = item.title, full = full, onBack = { onBack() }) {
-                        if (idx + 1 < cands.size) idx++ else { err = "Não consegui reproduzir esse vídeo. Abrindo o modo compatível."; useWeb = true; full = false; scope.launch { backend.reportMissing("video_nao_reproduz", item.sourceUrl, item.pageUrl, item.title) } }
+                        if (idx + 1 < cands.size) idx++ else { err = "Não consegui reproduzir esse vídeo. Abrindo o modo compatível."; useWeb = true; full = false }
                     }
                 }
             }

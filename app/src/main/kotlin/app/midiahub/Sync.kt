@@ -4,8 +4,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable data class CSource(val name: String, val base_url: String, val search_template: String? = null, val kind: String, val adult: Boolean = false,
@@ -25,8 +23,7 @@ fun tagsJson(t: List<Tag>): String = Json.encodeToString(t)
 private fun parseTags(s: String?): List<Tag> = s?.let { runCatching { Json.decodeFromString<List<Tag>>(it) }.getOrNull() } ?: emptyList()
 
 /** Categorias do item na nuvem: a lista nova, mais a coluna antiga (de versões anteriores do app). */
-fun categoriesJson(c: List<String>): String = JsonArray(c.map { JsonPrimitive(it) }).toString()
-fun CItem.cats(): List<String> {
+private fun CItem.cats(): List<String> {
     val l = categories?.let { s -> runCatching { Json.parseToJsonElement(s).jsonArray.map { it.jsonPrimitive.content } }.getOrNull() } ?: emptyList()
     return (l + listOfNotNull(category)).distinct()
 }
