@@ -1,4 +1,6 @@
-Aniteca 0.25.3
+Aniteca 0.25.4
+
+- Correção: o build da 0.25.3 falhava (faltava um import); esta versão traz as mesmas novidades já compilando.
 
 - Novo: botão "Reportar erro" nos itens abertos (anime, mangá e imagem). Você escreve o que está errado (opcional) e o app envia para a sua nuvem o endereço da página e o modelo dela: contagens, moldes de cartão, marcas de script, botões de "ver mais"/player e o que o app conseguiu ler (episódios, páginas, vídeos). Não vai texto de conteúdo, e só envia quando você aperta.
 - Nuvem: o supabase_completo.sql passa a criar também a tabela de relatos (app_reports).
